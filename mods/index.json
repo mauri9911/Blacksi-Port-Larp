@@ -1,0 +1,10 @@
+{
+  "mods": [
+    {
+      "id": "blacksi_mp",
+      "name": "Blacksi MP Beta",
+      "version": "1.0.0",
+      "url": "https://github.com/mauri9911/Blacksi-Port-Larp/releases/download/v3.6.0/blacksi_mp.dll"
+    }
+  ]
+}

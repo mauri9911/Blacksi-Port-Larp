@@ -13,7 +13,8 @@
 use std::alloc::Layout;
 use std::collections::VecDeque;
 use std::ffi::c_void;
-use std::sync::Mutex;
+use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use opus_pure::OpusDecoder;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
@@ -130,6 +131,69 @@ pub struct ApuResult {
 // dereferenced after the result is made.
 unsafe impl Send for ApuResult {}
 
+fn async_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        if let Some(v) = std::env::var_os("LARP_APU_ASYNC") {
+            v != "0"
+        } else {
+            !cfg!(test)
+        }
+    })
+}
+
+fn worker_count() -> usize {
+    static N: OnceLock<usize> = OnceLock::new();
+    *N.get_or_init(|| {
+        std::env::var("LARP_APU_THREADS")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .unwrap_or(4)
+            .clamp(1, 8)
+    })
+}
+
+struct SendEvent(HANDLE);
+// SAFETY: Win32 event handles are thread-safe to signal with `SetEvent`.
+unsafe impl Send for SendEvent {}
+unsafe impl Sync for SendEvent {}
+impl SendEvent {
+    unsafe fn signal(&self) {
+        if !self.0.is_null() {
+            unsafe { SetEvent(self.0) };
+        }
+    }
+}
+
+enum WorkCmd {
+    Activate { channels: u32, start_pitch: f32 },
+    Deactivate,
+    Reset { reset_decoder: bool },
+    Notify,
+    Process(Process),
+}
+// SAFETY: `Process` holds raw pointers into the title's APU memory which stays alive until `XApuDisconnect` joins workers.
+unsafe impl Send for WorkCmd {}
+
+struct WorkItem {
+    seq: u64,
+    id: CommandId,
+    cmd: WorkCmd,
+}
+
+struct SharedResults {
+    base_seq: u64,
+    slots: VecDeque<Option<ApuResult>>,
+    queued: Vec<u32>,
+    dequeued: u32,
+}
+
+struct AsyncPool {
+    senders: Vec<Sender<WorkItem>>,
+    workers: Vec<std::thread::JoinHandle<()>>,
+    shared: Arc<Mutex<SharedResults>>,
+}
+
 pub struct Connection {
     memory: *mut u8,
     layout: Layout,
@@ -139,15 +203,18 @@ pub struct Connection {
     /// `XApuProcessType`, and the frames of each converted output.
     process: u32,
     chunk: usize,
+    streams_len: usize,
+    async_pool: Option<AsyncPool>,
     state: Mutex<State>,
 }
 
 struct State {
     streams: Vec<Option<Stream>>,
-    /// Results not yet dequeued, per stream.
+    /// Results not yet dequeued, per stream (sync mode).
     queued: Vec<u32>,
     results: VecDeque<ApuResult>,
     commands: u32,
+    next_seq: u64,
     dequeued: u32,
 }
 
@@ -208,6 +275,97 @@ pub extern "system" fn XApuConnect(
         options = input.options,
         "audio decoder connected"
     );
+    let async_pool = if async_on() {
+        let n_workers = worker_count();
+        let shared = Arc::new(Mutex::new(SharedResults {
+            base_seq: 0,
+            slots: VecDeque::new(),
+            queued: vec![0; streams],
+            dequeued: 0,
+        }));
+        let mut senders = Vec::with_capacity(n_workers);
+        let mut workers = Vec::with_capacity(n_workers);
+        let opts = input.options;
+        let proc_kind = input.process;
+        let chunk = input.frames_per_output as usize;
+        for w in 0..n_workers {
+            let (tx, rx) = channel::<WorkItem>();
+            senders.push(tx);
+            let shared_w = Arc::clone(&shared);
+            let ev = SendEvent(event);
+            let handle = std::thread::Builder::new()
+                .name(format!("larp-apu-{w}"))
+                .spawn(move || {
+                    let mut local_streams: Vec<Option<Stream>> = (0..streams).map(|_| None).collect();
+                    while let Ok(item) = rx.recv() {
+                        let stream = item.id.stream as usize;
+                        let mut result = ApuResult {
+                            id: item.id,
+                            state: 0,
+                            state_data: 0,
+                            usec: 0,
+                            error: S_OK,
+                            frames: 0,
+                            output_length: 0,
+                            output: std::ptr::null_mut(),
+                            pitch: 1.0,
+                            input_length: 0,
+                            input: std::ptr::null(),
+                        };
+                        let slot = &mut local_streams[stream];
+                        match item.cmd {
+                            WorkCmd::Activate { channels, start_pitch } => {
+                                result.error = if slot.is_some() {
+                                    ALREADY_ACTIVE
+                                } else {
+                                    match Stream::new(proc_kind, channels, start_pitch) {
+                                        Some(s) => {
+                                            *slot = Some(s);
+                                            S_OK
+                                        }
+                                        None => E_INVALIDARG,
+                                    }
+                                };
+                            }
+                            WorkCmd::Deactivate => {
+                                *slot = None;
+                            }
+                            WorkCmd::Reset { reset_decoder } => {
+                                if let Some(s) = slot {
+                                    s.reset(reset_decoder);
+                                }
+                            }
+                            WorkCmd::Notify => {}
+                            WorkCmd::Process(cmd) => match slot {
+                                Some(Stream { decoder: Some(d), converter: None, .. }) => {
+                                    process(d, opts, &cmd, &mut result);
+                                }
+                                Some(s) => s.convert(opts, chunk, &cmd, &mut result),
+                                None => result.error = INVALID_STREAM,
+                            },
+                        }
+                        report(&item.id, proc_kind, &result);
+                        {
+                            let mut sh = shared_w.lock().unwrap_or_else(|e| e.into_inner());
+                            let idx = item.seq.saturating_sub(sh.base_seq) as usize;
+                            if idx < sh.slots.len() {
+                                sh.slots[idx] = Some(result);
+                            }
+                        }
+                        if item.id.options & SIGNAL != 0 {
+                            // SAFETY: event stays valid until `XApuDisconnect` joins all workers.
+                            unsafe { ev.signal() };
+                        }
+                    }
+                })
+                .expect("spawn larp-apu worker");
+            workers.push(handle);
+        }
+        tracing::info!(workers = n_workers, "audio decoder async pool started (LARP_APU_ASYNC)");
+        Some(AsyncPool { senders, workers, shared })
+    } else {
+        None
+    };
     let connection = Box::new(Connection {
         memory,
         layout,
@@ -216,11 +374,14 @@ pub extern "system" fn XApuConnect(
         per_stream: input.commands_per_stream,
         process: input.process,
         chunk: input.frames_per_output as usize,
+        streams_len: streams,
+        async_pool,
         state: Mutex::new(State {
             streams: (0..streams).map(|_| None).collect(),
             queued: vec![0; streams],
             results: VecDeque::new(),
             commands: 0,
+            next_seq: 0,
             dequeued: 0,
         }),
     });
@@ -240,7 +401,13 @@ pub extern "system" fn XApuDisconnect(handle: *mut Connection) -> HRESULT {
         return E_INVALIDARG;
     }
     // SAFETY: made by `XApuConnect`; disconnected once.
-    let connection = unsafe { Box::from_raw(handle) };
+    let mut connection = unsafe { Box::from_raw(handle) };
+    if let Some(pool) = connection.async_pool.take() {
+        drop(pool.senders);
+        for w in pool.workers {
+            let _ = w.join();
+        }
+    }
     if !connection.event.is_null() {
         // SAFETY: our event.
         unsafe { CloseHandle(connection.event) };
@@ -260,11 +427,48 @@ pub extern "system" fn XApuEnqueueCommand(
     }
     // SAFETY: a connection from `XApuConnect`; every command starts with an id.
     let (connection, id) = unsafe { (&*handle, command.read_unaligned()) };
-    let mut state = lock(connection);
     let stream = id.stream as usize;
-    if stream >= state.streams.len() {
+    if stream >= connection.streams_len {
         return INVALID_STREAM;
     }
+    if let Some(pool) = &connection.async_pool {
+        let cmd = match id.kind {
+            ACTIVATE => {
+                // SAFETY: an activate command is this struct.
+                let a = unsafe { command.cast::<Activate>().read_unaligned() };
+                WorkCmd::Activate { channels: a.channels, start_pitch: a.start_pitch }
+            }
+            DEACTIVATE => WorkCmd::Deactivate,
+            RESET => WorkCmd::Reset { reset_decoder: id.options & RESET_DECODER != 0 },
+            NOTIFY => WorkCmd::Notify,
+            PROCESS => {
+                // SAFETY: a process command is this struct.
+                let p = unsafe { command.cast::<Process>().read_unaligned() };
+                WorkCmd::Process(p)
+            }
+            _ => return INVALID_COMMAND,
+        };
+        let (seq, cmds) = {
+            let mut sh = pool.shared.lock().unwrap_or_else(|e| e.into_inner());
+            if sh.queued[stream] >= connection.per_stream {
+                return QUEUE_FULL;
+            }
+            sh.queued[stream] += 1;
+            let seq = sh.base_seq + sh.slots.len() as u64;
+            sh.slots.push_back(None);
+            let mut st = lock(connection);
+            st.commands = st.commands.wrapping_add(1);
+            st.next_seq = seq + 1;
+            (seq, st.commands)
+        };
+        let _ = pool.senders[stream % pool.senders.len()].send(WorkItem { seq, id, cmd });
+        if !total.is_null() {
+            // SAFETY: optional out parameter.
+            unsafe { total.write(cmds) };
+        }
+        return S_OK;
+    }
+    let mut state = lock(connection);
     if state.queued[stream] >= connection.per_stream {
         return QUEUE_FULL;
     }
@@ -321,7 +525,7 @@ pub extern "system" fn XApuEnqueueCommand(
                 Some(Stream { decoder: Some(d), converter: None, .. }) => {
                     process(d, connection.options, &command, &mut result);
                 }
-                Some(s) => s.convert(connection, &command, &mut result),
+                Some(s) => s.convert(connection.options, connection.chunk, &command, &mut result),
                 None => result.error = INVALID_STREAM,
             }
             #[cfg(feature = "diagnostics")]
@@ -417,7 +621,7 @@ impl Stream {
     /// from `first_frame` on and at most `frame_count`, or the title's float
     /// PCM) go into the converter, and a whole output of converted frames
     /// comes out once there is one (all there is, with `Flush`).
-    fn convert(&mut self, connection: &Connection, command: &Process, result: &mut ApuResult) {
+    fn convert(&mut self, options: u32, chunk: usize, command: &Process, result: &mut ApuResult) {
         let Some(converter) = &mut self.converter else {
             result.error = INVALID_STREAM;
             return;
@@ -446,7 +650,7 @@ impl Stream {
             None => {
                 let samples: Vec<f32> = bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
                 let count = samples.len() / channels;
-                if connection.options & DEINTERLEAVED_INPUT != 0 && channels == 2 {
+                if options & DEINTERLEAVED_INPUT != 0 && channels == 2 {
                     (0..count).flat_map(|i| [samples[i], samples[count + i]]).collect()
                 } else {
                     samples[..count * channels].to_vec()
@@ -458,8 +662,7 @@ impl Stream {
         let used = converter.run(command.target_pitch, command.pitch_ramp);
         let used_here = used.min(unconverted_before + frames.len() / channels);
 
-        let chunk = connection.chunk;
-        let deinterleaved = connection.options & DEINTERLEAVED_OUTPUT != 0 && channels == 2;
+        let deinterleaved = options & DEINTERLEAVED_OUTPUT != 0 && channels == 2;
         let ready = converter.output.len() / channels;
         let flush = command.id.options & FLUSH != 0;
         let mut give = if ready >= chunk { chunk } else if flush { ready } else { 0 };
@@ -651,7 +854,22 @@ pub extern "system" fn XApuDequeueResult(handle: *mut Connection, out: *mut ApuR
         return E_INVALIDARG;
     }
     // SAFETY: a connection from `XApuConnect`.
-    let mut state = lock(unsafe { &*handle });
+    let connection = unsafe { &*handle };
+    if let Some(pool) = &connection.async_pool {
+        let mut sh = pool.shared.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(Some(_)) = sh.slots.front() else {
+            return PENDING_RESULTS;
+        };
+        let result = sh.slots.pop_front().unwrap().unwrap();
+        sh.base_seq += 1;
+        let stream = result.id.stream as usize;
+        sh.queued[stream] -= 1;
+        sh.dequeued = sh.dequeued.wrapping_add(1);
+        // SAFETY: the title passes room for one result.
+        unsafe { out.write_unaligned(result) };
+        return S_OK;
+    }
+    let mut state = lock(connection);
     let Some(result) = state.results.pop_front() else {
         return PENDING_RESULTS;
     };
@@ -668,7 +886,16 @@ pub extern "system" fn XApuGetResultCount(handle: *mut Connection, total: *mut u
         return 0;
     }
     // SAFETY: a connection from `XApuConnect`.
-    let state = lock(unsafe { &*handle });
+    let connection = unsafe { &*handle };
+    if let Some(pool) = &connection.async_pool {
+        let sh = pool.shared.lock().unwrap_or_else(|e| e.into_inner());
+        if !total.is_null() {
+            // SAFETY: optional out parameter.
+            unsafe { total.write(sh.dequeued) };
+        }
+        return sh.slots.iter().take_while(|s| s.is_some()).count() as u32;
+    }
+    let state = lock(connection);
     if !total.is_null() {
         // SAFETY: optional out parameter.
         unsafe { total.write(state.dequeued) };

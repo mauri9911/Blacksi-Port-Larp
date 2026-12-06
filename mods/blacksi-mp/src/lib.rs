@@ -168,6 +168,9 @@ struct State {
     /// Historial de chat estilo SA-MP (ultimas 6 lineas arriba a la izquierda).
     chat_log: Vec<String>,
     chat_last_at: u64,
+    /// Estado en vivo del servidor consultado via STATUS.
+    vps_online: bool,
+    vps_players: u32,
 }
 
 viper::register!(register);
@@ -345,11 +348,26 @@ impl MpMenu {
     }
 
     fn servers_page(&self) -> viper::Page {
-        let mut rows = Vec::with_capacity(SERVERS.len());
-        for (name, desc) in SERVERS {
-            rows.push(viper::Row::action(*name).detail(*desc).description("Seleccioná para conectar al servidor y abrir el creador de personaje."));
+        let st = self.st.borrow();
+        if let Some(udp) = st.udp.as_ref() {
+            udp.send(BRIDGE_PORT, b"STATUS\n");
         }
-        viper::Page::new(MP_SERVERS, "Blacksi MP · Servidores", rows)
+        let vps_detail = if st.vps_online || st.ping_ms > 0 {
+            let mut s = String::new();
+            let _ = write!(s, "● ONLINE · {}/32 · {}ms", st.vps_players, st.ping_ms);
+            s
+        } else {
+            String::from("● OFFLINE / Conectando...")
+        };
+        let rows = alloc::vec![
+            viper::Row::action("Blacksi MP Beta · VPS Ducks")
+                .detail(vps_detail)
+                .description("172.96.172.129:27960 · Oficial 30 Hz (SQLite WAL). Pulsá para entrar al Lobby."),
+            viper::Row::action("Servidor LAN Local (Casa)")
+                .detail("● LAN · 30 Hz")
+                .description("Red local directa (127.0.0.1:27960). Pulsá para entrar al Lobby."),
+        ];
+        viper::Page::new(MP_SERVERS, "GTA Online · Servidores Blacksi MP", rows)
     }
 
     fn lobby_page(&mut self, g: &Game<'_>) -> Result<viper::Page> {
@@ -742,7 +760,14 @@ fn tick(g: &Game, st: &mut State) -> Result<()> {
         let mut buf = [0u8; 16384];
         while let Some(n) = udp.recv(&mut buf) {
             let data = &buf[..n];
-            if data.starts_with(b"AUTH_OK") {
+            if data.starts_with(b"STATUS ") {
+                if let Ok(s) = core::str::from_utf8(&data[7..]) {
+                    if let Some(cnt) = s.split_ascii_whitespace().next().and_then(|v| v.parse::<u32>().ok()) {
+                        st.vps_online = true;
+                        st.vps_players = cnt;
+                    }
+                }
+            } else if data.starts_with(b"AUTH_OK") {
                 let _ = g.notify("Cuenta verificada en el VPS!");
             } else if data.starts_with(b"AUTH_FAIL") {
                 let _ = g.notify("PIN incorrecto para ese nombre!");

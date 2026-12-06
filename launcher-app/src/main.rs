@@ -276,10 +276,7 @@ fn launch(c: &Value, hw: &Value) -> Result<String, String> {
         let log = std::fs::File::create(larp_root.join("logs").join("play.log")).map_err(|e| e.to_string())?;
         let mut cmd = Command::new(&runtime);
         let console = s(c, "Console");
-        let mut args = vec!["run", game.as_str(), "--console", console.as_str(), "--execute"];
-        if b(c, "SkipIntro") {
-            args.push("--skip-intro");
-        }
+        let args = vec!["run", game.as_str(), "--console", console.as_str(), "--execute"];
         cmd.args(&args);
         cmd.current_dir(Path::new(&game).parent().unwrap_or(Path::new(".")));
         for (k, _) in std::env::vars() {
@@ -428,10 +425,7 @@ fn precache(c: &Value, hw: &Value, show: &dyn Fn(&str, u32)) -> Result<String, S
         let log = std::fs::File::create(larp_root.join("logs").join("play.log")).map_err(|e| e.to_string())?;
         let mut cmd = Command::new(&runtime);
         let console = s(c, "Console");
-        let mut args = vec!["run", game.as_str(), "--console", console.as_str(), "--execute"];
-        if b(c, "SkipIntro") {
-            args.push("--skip-intro");
-        }
+        let args = vec!["run", game.as_str(), "--console", console.as_str(), "--execute"];
         cmd.args(&args);
         cmd.current_dir(Path::new(&game).parent().unwrap_or(Path::new(".")));
         for (k, _) in std::env::vars() {

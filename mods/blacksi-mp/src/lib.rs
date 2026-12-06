@@ -99,6 +99,8 @@ struct Packet {
     action: Option<(u32, bool)>,
     /// Ping reportado por el otro jugador (en ms).
     peer_ping: Option<u32>,
+    /// Ropa de NPCs cercanos (id -> "hash:var,...").
+    npc_outfits: Vec<(u64, String)>,
 }
 
 /// Un títere: su handle, si es auto, el modelo y la última posición (para la velocidad).
@@ -223,13 +225,20 @@ fn register(m: &mut Mod) {
 
 const MP_MAIN: u32 = 1;
 const MP_LOBBY: u32 = 2;
-const ROW_CONNECT: usize = 0;
-const ROW_LOBBY: usize = 1;
-const ROW_SPAWN: usize = 2;
-const ROW_WHERE: usize = 3;
-const ROW_GOTO: usize = 4;
-const ROW_RIDE: usize = 5;
-const ROW_CHAT: usize = 6;
+const MP_SERVERS: u32 = 3;
+const ROW_SERVERS: usize = 0;
+const ROW_CONNECT: usize = 1;
+const ROW_LOBBY: usize = 2;
+const ROW_SPAWN: usize = 3;
+const ROW_WHERE: usize = 4;
+const ROW_GOTO: usize = 5;
+const ROW_RIDE: usize = 6;
+const ROW_CHAT: usize = 7;
+
+const SERVERS: &[(&str, &str)] = &[
+    ("Blacksi MP Beta · VPS Ducks", "172.96.172.129:27960 · Oficial"),
+    ("Servidor LAN Local (Casa)", "Red local · 30 Hz"),
+];
 
 const SPAWN_ZONES: &[(&str, Option<Vec3>)] = &[
     ("Al lado del otro jugador", None),
@@ -281,6 +290,14 @@ impl MpMenu {
         }
     }
 
+    fn servers_page(&self) -> viper::Page {
+        let mut rows = Vec::with_capacity(SERVERS.len());
+        for (name, desc) in SERVERS {
+            rows.push(viper::Row::action(*name).detail(*desc).description("Seleccioná para conectar al servidor y abrir el creador de personaje."));
+        }
+        viper::Page::new(MP_SERVERS, "Blacksi MP · Servidores", rows)
+    }
+
     fn lobby_page(&mut self, g: &Game<'_>) -> Result<viper::Page> {
         let me = g.player()?;
         let _ = me.stand_still(None);
@@ -291,9 +308,14 @@ impl MpMenu {
         let now = viper::appearance::Outfit::of(g, &me)?;
         self.lobby_items = now.items(g);
         self.lobby_before = Some(now);
-        let mut rows = Vec::with_capacity(self.lobby_items.len() + 4);
-        rows.push(viper::Row::action(">>> ENTRAR AL MAPA (SPAWN MP) <<<").detail(SPAWN_ZONES[self.spawn_idx].0).description("Confirma tu personaje y entrá al mundo compartido."));
-        rows.push(viper::Row::action("Zona de Spawn").detail(SPAWN_ZONES[self.spawn_idx].0).description("Pulsá para rotar entre spawn con el otro jugador o zonas del mapa."));
+        let cur_name = {
+            let st = self.st.borrow();
+            if st.my_name.is_empty() { String::from("Jugador") } else { st.my_name.clone() }
+        };
+        let mut rows = Vec::with_capacity(self.lobby_items.len() + 5);
+        rows.push(viper::Row::action(">>> ENTRAR AL MUNDO (SPAWN MP) <<<").detail(SPAWN_ZONES[self.spawn_idx].0).description("Confirma tu personaje y entrá al mundo compartido."));
+        rows.push(viper::Row::action("Nombre del Personaje").detail(cur_name).description("Escribí tu nombre visible sobre la cabeza y en el chat."));
+        rows.push(viper::Row::action("Zona de Spawn").detail(SPAWN_ZONES[self.spawn_idx].0).description("Pulsá para rotar entre spawn guardado/jugador o zonas del mapa."));
         rows.push(viper::Row::action("Hora del Mundo (Host)").detail(HOURS[self.hour_idx].0).description("Cambia la hora del servidor (se sincroniza con la otra PC)."));
         rows.push(viper::Row::action("Restaurar ropa original").description("Vuelve a ponerte todo lo que tenías al abrir el Lobby."));
         for (i, item) in self.lobby_items.iter().enumerate() {
@@ -301,7 +323,7 @@ impl MpMenu {
             let _ = write!(label, "Prenda #{} ({:#x})", i + 1, item.hash);
             rows.push(viper::Row::action(label).description("Seleccioná para quitar esta prenda y actualizar tu outfit MP."));
         }
-        Ok(viper::Page::new(MP_LOBBY, "Lobby - Personaje y Mundo", rows))
+        Ok(viper::Page::new(MP_LOBBY, "Lobby - Creador de Personaje", rows))
     }
 
     fn do_spawn(&mut self, g: &Game<'_>) -> Result<()> {
@@ -342,11 +364,12 @@ impl viper::MenuHandler for MpMenu {
         }
         Ok(viper::Page::new(
             MP_MAIN,
-            "Blacksi MP (LAN 30Hz)",
+            "Blacksi MP Beta (v0.9.2)",
             alloc::vec![
+                viper::Row::action("Seleccionar Servidor").detail("VPS Ducks · 30 Hz").description("Elegí un servidor para conectar y abrir el creador de personaje."),
                 viper::Row::toggle("Conectado al servidor", st.on).description("Prendido: conecta tus PCs y sincroniza mundo, clima, autos y NPCs."),
-                viper::Row::action("Lobby: Editar Personaje").description("Modificá tu ropa/personaje antes de entrar al mapa."),
-                viper::Row::action("Entrar al Mapa (Spawn MP)").description("Te lleva al punto de encuentro del servidor (o al lado del otro jugador)."),
+                viper::Row::action("Lobby: Creador de Personaje").description("Establecé tu nombre, ropa y zona de spawn antes de entrar."),
+                viper::Row::action("Entrar al Mundo (Spawn MP)").description("Te lleva a tu última posición guardada o al lado del otro jugador."),
                 viper::Row::action("Dónde está").detail(who),
                 viper::Row::action("Ir hasta el otro jugador").description("A pie: aparecés al lado suyo (Shift+F6)."),
                 viper::Row::action("Subirme a su auto / bajarme").description("Atajo opcional (F6) además de la F nativa."),
@@ -358,14 +381,39 @@ impl viper::MenuHandler for MpMenu {
     fn event(&mut self, g: &Game<'_>, menu: &mut viper::Menu, event: viper::menu::Event) -> Result<()> {
         use viper::menu::Event;
         match event {
+            Event::Selected { page: MP_MAIN, row: ROW_SERVERS } => {
+                menu.push(self.servers_page());
+                Ok(())
+            }
+            Event::Selected { page: MP_SERVERS, row } if row < SERVERS.len() => {
+                {
+                    let mut st = self.st.borrow_mut();
+                    st.on = true;
+                    st.motd_shown = false;
+                }
+                let _ = g.big_message("Conectando al servidor...", SERVERS[row].0, 2.5);
+                let page = self.lobby_page(g)?;
+                menu.push(page);
+                Ok(())
+            }
             Event::Toggled { page: MP_MAIN, row: ROW_CONNECT, on } => {
+                if !on {
+                    self.stop_lobby_cam(g);
+                }
                 let mut st = self.st.borrow_mut();
                 st.on = on;
                 if !on {
                     st.motd_shown = false;
+                    st.saved_spawn = None;
+                    st.chat_log.clear();
                     remove_all(g, &mut st);
+                    g.freeze_clock(false);
+                    if let Ok(me) = g.player() {
+                        let _ = me.clear_tasks();
+                    }
+                    let _ = g.big_message("Blacksi MP", "Volviendo al modo Historia...", 2.5);
                 }
-                g.notify(if on { "Blacksi MP Beta (v0.9.2) - Conectado al servidor" } else { "Multijugador: desconectado" })
+                g.notify(if on { "Blacksi MP Beta (v0.9.2) - Conectado al servidor" } else { "Multijugador desconectado: mundo restaurado" })
             }
             Event::Selected { page: MP_MAIN, row: ROW_LOBBY } => {
                 let page = self.lobby_page(g)?;
@@ -377,12 +425,22 @@ impl viper::MenuHandler for MpMenu {
                 self.do_spawn(g)
             }
             Event::Selected { page: MP_LOBBY, row: 1 } => {
+                let s = self.st.clone();
+                g.ask_text("Tu nombre en el servidor", "", move |g2, text| {
+                    if let Some(n) = text.map(|t| t.trim().chars().filter(|c| !c.is_control()).take(24).collect::<String>()).filter(|t| !t.is_empty()) {
+                        s.borrow_mut().my_name = n.clone();
+                        let _ = g2.notify(&alloc::format!("Nombre establecido: {n}"));
+                    }
+                    Ok(())
+                })
+            }
+            Event::Selected { page: MP_LOBBY, row: 2 } => {
                 self.spawn_idx = (self.spawn_idx + 1) % SPAWN_ZONES.len();
                 let mut msg = String::from("Zona de spawn: ");
                 msg.push_str(SPAWN_ZONES[self.spawn_idx].0);
                 g.notify(&msg)
             }
-            Event::Selected { page: MP_LOBBY, row: 2 } => {
+            Event::Selected { page: MP_LOBBY, row: 3 } => {
                 self.hour_idx = (self.hour_idx + 1) % HOURS.len();
                 let (label, h) = HOURS[self.hour_idx];
                 let _ = g.set_clock(h, 0);
@@ -390,7 +448,7 @@ impl viper::MenuHandler for MpMenu {
                 msg.push_str(label);
                 g.notify(&msg)
             }
-            Event::Selected { page: MP_LOBBY, row: 3 } => {
+            Event::Selected { page: MP_LOBBY, row: 4 } => {
                 if let Some(orig) = self.lobby_before {
                     let me = g.player()?;
                     let _ = orig.apply(g, &me, |_, _| Ok(()));
@@ -398,8 +456,8 @@ impl viper::MenuHandler for MpMenu {
                 }
                 Ok(())
             }
-            Event::Selected { page: MP_LOBBY, row } if row >= 4 => {
-                let idx = row - 4;
+            Event::Selected { page: MP_LOBBY, row } if row >= 5 => {
+                let idx = row - 5;
                 if let Some(item) = self.lobby_items.get(idx).copied() {
                     let me = g.player()?;
                     let now = viper::appearance::Outfit::of(g, &me)?;
@@ -733,26 +791,39 @@ fn extras(g: &Game, st: &mut State, peer: &Packet) {
     }
     // La ropa del otro en el fantasma, cuando cambia.
     if let (Some(o), Some(ghost)) = (peer.outfit.as_ref(), st.ghost.and_then(|h| g.ped_from_handle(h))) {
-        if *o != st.peer_outfit_worn && st.ghost_born.is_none() {
-            if let Ok(outfit) = viper::appearance::Outfit::new(g) {
-                let items = o.split(',').filter_map(|it| {
-                    let (h, v) = it.split_once(':')?;
-                    Some(viper::appearance::Item { hash: u32::from_str_radix(h, 16).ok()?, variant: u32::from_str_radix(v, 16).ok()? })
-                });
-                let mut ok = true;
-                for it in items {
-                    ok &= outfit.add(g, it).is_ok();
+        if *o != st.peer_outfit_worn && st.ghost_born.is_none() && apply_outfit_str(g, &ghost, o) {
+            st.peer_outfit_worn = o.clone();
+        }
+    }
+    // Ropa de NPCs sincronizados desde el Host.
+    for (id, o) in &peer.npc_outfits {
+        if let Some(p) = st.puppets.get(id) {
+            if !p.car {
+                if let Some(ped) = g.ped_from_handle(p.handle) {
+                    let _ = apply_outfit_str(g, &ped, o);
                 }
-                if ok && outfit.apply(g, &ghost, |_, _| Ok(())).is_ok() {
-                    st.peer_outfit_worn = o.clone();
-                }
-                outfit.release(g);
             }
         }
     }
 }
 
-/// El rumbo en palabras (norte = +y en el mapa).
+fn apply_outfit_str(g: &Game, ped: &viper::Ped, o: &str) -> bool {
+    if let Ok(outfit) = viper::appearance::Outfit::new(g) {
+        let items = o.split(',').filter_map(|it| {
+            let (h, v) = it.split_once(':')?;
+            Some(viper::appearance::Item { hash: u32::from_str_radix(h, 16).ok()?, variant: u32::from_str_radix(v, 16).ok()? })
+        });
+        let mut ok = true;
+        for it in items {
+            ok &= outfit.add(g, it).is_ok();
+        }
+        let applied = ok && outfit.apply(g, ped, |_, _| Ok(())).is_ok();
+        outfit.release(g);
+        applied
+    } else {
+        false
+    }
+}
 fn compass(dx: f32, dy: f32) -> &'static str {
     let (ax, ay) = (dx.abs(), dy.abs());
     match (ay > ax * 2.0, ax > ay * 2.0) {
@@ -1236,6 +1307,11 @@ fn parse(b: &[u8]) -> Option<Packet> {
             }
             "A" => p.action = u(0).map(|w| (w as u32, u(1) == Some(1))),
             "Z" => p.peer_ping = u(0).map(|ms| ms.min(9999) as u32),
+            "NO" => {
+                if let (Some(id), Some(o)) = (u(0), w.get(1)) {
+                    p.npc_outfits.push((id, o.chars().take(1500).collect()));
+                }
+            }
             "Q" => p.wanted = u(0).map(|w| w.min(6) as u32),
             "O" => p.outfit = w.first().map(|o| o.chars().take(4000).collect()),
             "U" => {

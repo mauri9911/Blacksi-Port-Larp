@@ -296,6 +296,13 @@ fn launch(c: &Value, hw: &Value) -> Result<String, String> {
         cmd.env("LARP_FRAME_RATE", if b(c, "Uncapped") { "60" } else { "30" });
         cmd.env("LARP_DISPLAY_MODE", if b(c, "Fullscreen") { "borderless" } else { "windowed" });
         cmd.env("LARP_NO_MODS", if b(c, "ModsEnabled") { "0" } else { "1" });
+        if b(c, "AutoEnter") {
+            let script = larp_root.join("auto_enter.txt");
+            if !script.exists() {
+                let _ = std::fs::write(&script, "35s press A 200\n45s press A 200\n55s press A 200\n65s press A 200\n80s press A 200\n");
+            }
+            cmd.env("LARP_INPUT_SCRIPT", script);
+        }
         cmd.env("LARP_LOG", s(c, "LogLevel"));
         let out: Vec<&str> = [("NoDecalDefrag", "02384a60fda6f2d0"), ("NoHeatHaze", "731a39171b568298"), ("NoMotionBlur", "51e19585b4753814")]
             .into_iter()
@@ -441,6 +448,13 @@ fn precache(c: &Value, hw: &Value, show: &dyn Fn(&str, u32)) -> Result<String, S
         cmd.env("LARP_FRAME_RATE", if b(c, "Uncapped") { "60" } else { "30" });
         cmd.env("LARP_DISPLAY_MODE", if b(c, "Fullscreen") { "borderless" } else { "windowed" });
         cmd.env("LARP_NO_MODS", if b(c, "ModsEnabled") { "0" } else { "1" });
+        if b(c, "AutoEnter") {
+            let script = larp_root.join("auto_enter.txt");
+            if !script.exists() {
+                let _ = std::fs::write(&script, "35s press A 200\n45s press A 200\n55s press A 200\n65s press A 200\n80s press A 200\n");
+            }
+            cmd.env("LARP_INPUT_SCRIPT", script);
+        }
         cmd.env("LARP_LOG", s(c, "LogLevel"));
         let out: Vec<&str> = [("NoDecalDefrag", "02384a60fda6f2d0"), ("NoHeatHaze", "731a39171b568298"), ("NoMotionBlur", "51e19585b4753814")]
             .into_iter()

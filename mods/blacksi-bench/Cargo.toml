@@ -1,0 +1,29 @@
+[package]
+name = "blacksi-bench"
+description = "Blacksi Port: escena fija para medir fps (misma hora, clima, lugar y sin tráfico)."
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+# Un mod de VIper es su propio workspace (x86_64-pc-windows-msvc, ver .cargo/config.toml).
+[workspace]
+
+[lib]
+name = "blacksi_bench"
+crate-type = ["cdylib"]
+
+[dependencies]
+viper = { path = "../../../viper/crates/viper" }
+libm = "0.2"
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = false
+strip = true

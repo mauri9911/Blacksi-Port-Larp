@@ -286,7 +286,8 @@ fn launch(c: &Value, hw: &Value) -> Result<String, String> {
         }
         let bin_dir = Path::new(&runtime).parent().unwrap_or(larp_root);
         cmd.env("BLACKSI_VERSION", VERSION);
-        cmd.env("LARP_CACHE_DIR", larp_root.join("cache"));
+        let cache_dir = if Path::new("C:\\larp-cache").exists() { PathBuf::from("C:\\larp-cache") } else { larp_root.join("cache") };
+        cmd.env("LARP_CACHE_DIR", cache_dir);
         cmd.env("LARP_DATA_DIR", larp_root.join("data"));
         cmd.env("LARP_DLSS_PATH", bin_dir.join("dlss"));
         cmd.env("LARP_FSR_PATH", bin_dir.join("fsr"));
@@ -439,7 +440,8 @@ fn precache(c: &Value, hw: &Value, show: &dyn Fn(&str, u32)) -> Result<String, S
         }
         let bin_dir = Path::new(&runtime).parent().unwrap_or(larp_root);
         cmd.env("BLACKSI_VERSION", VERSION);
-        cmd.env("LARP_CACHE_DIR", larp_root.join("cache"));
+        let cache_dir = if Path::new("C:\\larp-cache").exists() { PathBuf::from("C:\\larp-cache") } else { larp_root.join("cache") };
+        cmd.env("LARP_CACHE_DIR", cache_dir);
         cmd.env("LARP_DATA_DIR", larp_root.join("data"));
         cmd.env("LARP_DLSS_PATH", bin_dir.join("dlss"));
         cmd.env("LARP_FSR_PATH", bin_dir.join("fsr"));

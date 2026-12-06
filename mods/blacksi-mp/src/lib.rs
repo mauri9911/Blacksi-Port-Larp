@@ -171,6 +171,8 @@ struct State {
     /// Estado en vivo del servidor consultado via STATUS.
     vps_online: bool,
     vps_players: u32,
+    /// Objetos/armas tirados en el suelo sincronizados por el servidor (id -> (weapon_hash, pos)).
+    drops: BTreeMap<u64, (u32, Vec3)>,
 }
 
 viper::register!(register);
@@ -224,16 +226,22 @@ fn register(m: &mut Mod) {
     let s = st.clone();
     m.action("mp_where", Chord::new(Key::F5).shift(), move |g| where_is(g, &s.borrow()));
     // F5: el menú del multijugador (conectarse, lobby/personaje, entrar al mapa).
+    let s_emote = st.clone();
     m.menu(Key::F5, MpMenu { st, lobby_before: None, lobby_items: Vec::new(), lobby_cam: None, spawn_idx: 0, hour_idx: 1 });
-    // F4: menú rápido de emotes / acciones del personaje.
-    m.menu(Key::F4, EmoteMenu);
+    // F4: menú rápido de emotes / acciones del personaje + tirar/recoger objetos.
+    m.menu(Key::F4, EmoteMenu { st: s_emote });
 }
 
 const EMOTE_PAGE: u32 = 10;
-struct EmoteMenu;
+struct EmoteMenu {
+    st: Rc<RefCell<State>>,
+}
 
 impl viper::MenuHandler for EmoteMenu {
     fn open(&mut self, _g: &Game<'_>) -> Result<viper::Page> {
+        let drop_cnt = self.st.borrow().drops.len();
+        let mut drop_detail = String::new();
+        let _ = write!(drop_detail, "{drop_cnt} en el mapa");
         Ok(viper::Page::new(
             EMOTE_PAGE,
             "Acciones / Emotes (F4)",
@@ -242,6 +250,8 @@ impl viper::MenuHandler for EmoteMenu {
                 viper::Row::action("Caminar relajado (Paseo)").description("Tu personaje camina tranquilo por la zona."),
                 viper::Row::action("Guardar arma").description("Guarda el arma actual."),
                 viper::Row::action("Usar / Recargar Armadura (+1)").description("Agrega 1 chaleco antibalas al inventario."),
+                viper::Row::action("Soltar arma actual al piso").description("Tira tu arma actual al suelo sincronizada para que otro jugador la recoja."),
+                viper::Row::action("Recoger objeto cercano").detail(drop_detail).description("Recoge un arma/objeto tirado a menos de 4 metros."),
                 viper::Row::action("Cancelar acción / Volver a control").description("Limpia cualquier animación activa."),
             ],
         ))
@@ -271,6 +281,51 @@ impl viper::MenuHandler for EmoteMenu {
                 g.notify("+1 Armadura agregada")
             }
             Event::Selected { page: EMOTE_PAGE, row: 4 } => {
+                menu.close();
+                let me = g.player()?;
+                let w = me.weapon_in_hand().ok().flatten().map_or(0, |w| w.hash());
+                if w == 0 {
+                    return g.notify("No tenés ningún arma en la mano para soltar.");
+                }
+                let p = me.position()?;
+                let id = g.now_ms();
+                let _ = me.holster_weapon();
+                let mut st = self.st.borrow_mut();
+                st.drops.insert(id, (w, p));
+                if let Some(udp) = st.udp.as_ref() {
+                    let mut msg = String::new();
+                    let _ = writeln!(msg, "DROP {id} {w} {} {} {}", p.x, p.y, p.z);
+                    udp.send(BRIDGE_PORT, msg.as_bytes());
+                }
+                g.notify("Soltaste el arma al piso (visible para los demás).")
+            }
+            Event::Selected { page: EMOTE_PAGE, row: 5 } => {
+                menu.close();
+                let me = g.player()?;
+                let p = me.position()?;
+                let mut st = self.st.borrow_mut();
+                let nearest = st
+                    .drops
+                    .iter()
+                    .filter_map(|(&id, &(w, pos))| {
+                        let d = dist(p, pos);
+                        (d <= 4.0).then_some((id, w, d))
+                    })
+                    .min_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(core::cmp::Ordering::Equal));
+                if let Some((id, w, _)) = nearest {
+                    st.drops.remove(&id);
+                    if let Some(udp) = st.udp.as_ref() {
+                        let mut msg = String::new();
+                        let _ = writeln!(msg, "PICKUP {id}");
+                        udp.send(BRIDGE_PORT, msg.as_bytes());
+                    }
+                    let _ = g.give_weapon(&me, viper::Weapon::from_hash(w), 9999);
+                    g.notify("Recogiste el arma del piso!")
+                } else {
+                    g.notify("No hay ningún objeto tirado cerca (a menos de 4 m).")
+                }
+            }
+            Event::Selected { page: EMOTE_PAGE, row: 6 } => {
                 menu.close();
                 let _ = g.player()?.clear_tasks();
                 Ok(())
@@ -762,7 +817,29 @@ fn tick(g: &Game, st: &mut State) -> Result<()> {
         let mut buf = [0u8; 16384];
         while let Some(n) = udp.recv(&mut buf) {
             let data = &buf[..n];
-            if data.starts_with(b"STATUS ") {
+            if data.starts_with(b"DROP ") {
+                if let Ok(s) = core::str::from_utf8(&data[5..]) {
+                    let parts: Vec<&str> = s.split_ascii_whitespace().collect();
+                    if parts.len() >= 5 {
+                        if let (Ok(id), Ok(w), Ok(x), Ok(y), Ok(z)) = (
+                            parts[0].parse::<u64>(),
+                            parts[1].parse::<u32>(),
+                            parts[2].parse::<f32>(),
+                            parts[3].parse::<f32>(),
+                            parts[4].parse::<f32>(),
+                        ) {
+                            st.drops.insert(id, (w, Vec3 { x, y, z }));
+                            let _ = g.notify("Otro jugador soltó un arma cerca (F4 para recoger).");
+                        }
+                    }
+                }
+            } else if data.starts_with(b"PICKUP ") {
+                if let Ok(s) = core::str::from_utf8(&data[7..]) {
+                    if let Ok(id) = s.trim().parse::<u64>() {
+                        st.drops.remove(&id);
+                    }
+                }
+            } else if data.starts_with(b"STATUS ") {
                 if let Ok(s) = core::str::from_utf8(&data[7..]) {
                     if let Some(cnt) = s.split_ascii_whitespace().next().and_then(|v| v.parse::<u32>().ok()) {
                         st.vps_online = true;

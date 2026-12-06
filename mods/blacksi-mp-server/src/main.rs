@@ -213,6 +213,7 @@ fn run_vps(port: u16) {
     let mut states: HashMap<SocketAddr, PlayerState> = HashMap::new();
     let mut vehicles: HashMap<u64, (String, Instant)> = HashMap::new();
     let mut peds: HashMap<u64, (String, Instant)> = HashMap::new();
+    let mut drops: HashMap<u64, (String, Instant)> = HashMap::new();
     let mut last_role = Instant::now() - Duration::from_secs(10);
     let mut last_save = Instant::now();
     let mut world_hour: u32 = 15;
@@ -264,6 +265,10 @@ fn run_vps(port: u16) {
                     snap.push_str(line);
                     snap.push('\n');
                 }
+                for (line, _) in drops.values().take(32) {
+                    snap.push_str(line);
+                    snap.push('\n');
+                }
                 let _ = sock.send_to(snap.as_bytes(), from);
                 id
             };
@@ -304,6 +309,14 @@ fn run_vps(port: u16) {
                     } else if let Some(rest) = line.strip_prefix("N ") {
                         if let Some(id) = rest.split_ascii_whitespace().next().and_then(|v| v.parse::<u64>().ok()) {
                             peds.insert(id, (line.to_string(), now));
+                        }
+                    } else if let Some(rest) = line.strip_prefix("DROP ") {
+                        if let Some(id) = rest.split_ascii_whitespace().next().and_then(|v| v.parse::<u64>().ok()) {
+                            drops.insert(id, (line.to_string(), now));
+                        }
+                    } else if let Some(rest) = line.strip_prefix("PICKUP ") {
+                        if let Some(id) = rest.split_ascii_whitespace().next().and_then(|v| v.parse::<u64>().ok()) {
+                            drops.remove(&id);
                         }
                     } else if let Some(rest) = line.strip_prefix("P ") {
                         let parts: Vec<&str> = rest.split_ascii_whitespace().collect();
@@ -367,6 +380,7 @@ fn run_vps(port: u16) {
             last_save = Instant::now();
             vehicles.retain(|_, (_, t)| t.elapsed() < Duration::from_secs(10));
             peds.retain(|_, (_, t)| t.elapsed() < Duration::from_secs(10));
+            drops.retain(|_, (_, t)| t.elapsed() < Duration::from_secs(300));
             for (_, addr, _) in &peers {
                 if let Some(st) = states.get(addr) {
                     let _ = db_tx.send(DbCmd::SavePlayer(st.clone()));

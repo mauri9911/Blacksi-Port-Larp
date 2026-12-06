@@ -58,13 +58,67 @@ std::arch::global_asm!(
     "mov rcx, r8",
     ".globl larp_read_in_place_at",
     "larp_read_in_place_at:",
-    "rep movsb",
+    "cmp rcx, 128",
+    "jb 2f",
+    "1:",
+    "vmovdqu ymm0, ymmword ptr [rsi]",
+    "vmovdqu ymm1, ymmword ptr [rsi + 32]",
+    "vmovdqu ymm2, ymmword ptr [rsi + 64]",
+    "vmovdqu ymm3, ymmword ptr [rsi + 96]",
+    "vmovdqu ymmword ptr [rdi], ymm0",
+    "vmovdqu ymmword ptr [rdi + 32], ymm1",
+    "vmovdqu ymmword ptr [rdi + 64], ymm2",
+    "vmovdqu ymmword ptr [rdi + 96], ymm3",
+    "add rsi, 128",
+    "add rdi, 128",
+    "sub rcx, 128",
+    "cmp rcx, 128",
+    "jae 1b",
+    "vzeroupper",
+    "2:",
+    "cmp rcx, 32",
+    "jb 4f",
+    "3:",
+    "movdqu xmm0, xmmword ptr [rsi]",
+    "movdqu xmm1, xmmword ptr [rsi + 16]",
+    "movdqu xmmword ptr [rdi], xmm0",
+    "movdqu xmmword ptr [rdi + 16], xmm1",
+    "add rsi, 32",
+    "add rdi, 32",
+    "sub rcx, 32",
+    "cmp rcx, 32",
+    "jae 3b",
+    "4:",
+    "cmp rcx, 8",
+    "jb 6f",
+    "5:",
+    "mov rax, qword ptr [rsi]",
+    "mov qword ptr [rdi], rax",
+    "add rsi, 8",
+    "add rdi, 8",
+    "sub rcx, 8",
+    "cmp rcx, 8",
+    "jae 5b",
+    "6:",
+    "test rcx, rcx",
+    "jz 8f",
+    "7:",
+    "mov al, byte ptr [rsi]",
+    "mov byte ptr [rdi], al",
+    "inc rsi",
+    "inc rdi",
+    "dec rcx",
+    "jnz 7b",
+    "8:",
+    ".globl larp_read_in_place_end",
+    "larp_read_in_place_end:",
     "xor eax, eax",
     "pop rsi",
     "pop rdi",
     "ret",
     ".globl larp_read_in_place_fault",
     "larp_read_in_place_fault:",
+    "vzeroupper",
     "mov eax, 1",
     "pop rsi",
     "pop rdi",
@@ -77,8 +131,9 @@ unsafe extern "C" {
     /// Copies `len` bytes from `src` to `dst`; 0 if done, 1 if a page
     /// faulted (part of `dst` may be written).
     fn larp_read_in_place(dst: *mut u8, src: *const u8, len: usize) -> u32;
-    /// The copy instruction, and where a fault in it goes on.
+    /// The copy range, and where a fault in it goes on.
     static larp_read_in_place_at: u8;
+    static larp_read_in_place_end: u8;
     static larp_read_in_place_fault: u8;
 }
 
@@ -98,7 +153,10 @@ fn install() {
                 return EXCEPTION_CONTINUE_SEARCH;
             }
             let context = &mut *(*info).ContextRecord;
-            if context.Rip as usize != std::ptr::addr_of!(larp_read_in_place_at) as usize {
+            let rip = context.Rip as usize;
+            let start = std::ptr::addr_of!(larp_read_in_place_at) as usize;
+            let end = std::ptr::addr_of!(larp_read_in_place_end) as usize;
+            if rip < start || rip >= end {
                 return EXCEPTION_CONTINUE_SEARCH;
             }
             // Not expected (the source is known readable, the destination

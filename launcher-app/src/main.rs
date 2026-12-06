@@ -297,6 +297,7 @@ fn launch(c: &Value, hw: &Value) -> Result<String, String> {
         cmd.env("LARP_AUDIO_LOCK", "1");
         cmd.env("LARP_APU_ASYNC", "1");
         cmd.env("LARP_KEEP_DRAWN_PIPELINES", "1");
+        cmd.env("LARP_TEXTURE_AT_CACHE", "1");
         if hw["gpu"].as_str().unwrap_or("").to_ascii_lowercase().contains("nvidia") {
             cmd.env("LARP_MFG_UNLOCKER", "1");
         }
@@ -456,6 +457,7 @@ fn precache(c: &Value, hw: &Value, show: &dyn Fn(&str, u32)) -> Result<String, S
         cmd.env("LARP_AUDIO_LOCK", "1");
         cmd.env("LARP_APU_ASYNC", "1");
         cmd.env("LARP_KEEP_DRAWN_PIPELINES", "1");
+        cmd.env("LARP_TEXTURE_AT_CACHE", "1");
         if hw["gpu"].as_str().unwrap_or("").to_ascii_lowercase().contains("nvidia") {
             cmd.env("LARP_MFG_UNLOCKER", "1");
         }

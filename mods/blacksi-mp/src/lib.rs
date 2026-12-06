@@ -80,6 +80,7 @@ struct Thing {
 
 #[derive(Default)]
 struct Packet {
+    from_id: u32,
     seq: u64,
     at: Option<(Vec3, f32)>,
     vel: Option<Vec3>,
@@ -112,6 +113,14 @@ struct Puppet {
     last: Option<(Vec3, u64)>,
     /// La salud que tenía la última vez (para notar el daño que le hace el invitado).
     hp: i32,
+}
+
+struct ExtraPeer {
+    handle: ScriptHandle,
+    blip: Option<viper::Blip>,
+    name: String,
+    seen_at: u64,
+    walking_to: Option<Vec3>,
 }
 
 #[derive(Default)]
@@ -176,6 +185,9 @@ struct State {
     drops: BTreeMap<u64, (u32, Vec3)>,
     /// Para detectar muerte local y avisar al Killfeed.
     was_alive: bool,
+    /// ID del jugador principal + mapa de jugadores adicionales (3..32 simultaneos).
+    primary_id: u32,
+    extra_peers: BTreeMap<u32, ExtraPeer>,
 }
 
 viper::register!(register);
@@ -885,6 +897,23 @@ fn tick(g: &Game, st: &mut State) -> Result<()> {
                         st.drops.remove(&id);
                     }
                 }
+            } else if data.starts_with(b"BYE ") {
+                if let Ok(s) = core::str::from_utf8(&data[4..]) {
+                    if let Ok(id) = s.trim().parse::<u32>() {
+                        if let Some(ep) = st.extra_peers.remove(&id) {
+                            delete_handle(g, ep.handle, false);
+                            if let Some(b) = ep.blip {
+                                let _ = g.remove_blip(b);
+                            }
+                            let who = if ep.name.is_empty() { String::from("Un jugador") } else { ep.name };
+                            st.chat_log.push(alloc::format!("[Server]: {who} se desconecto"));
+                            if st.chat_log.len() > 6 {
+                                st.chat_log.remove(0);
+                            }
+                            st.chat_last_at = now;
+                        }
+                    }
+                }
             } else if data.starts_with(b"KILL ") {
                 if let Ok(s) = core::str::from_utf8(&data[5..]) {
                     let victim = s.trim();
@@ -944,7 +973,15 @@ fn tick(g: &Game, st: &mut State) -> Result<()> {
                 st.host = w.next() == Some("host");
                 st.my_name = w.next().unwrap_or("").trim().chars().filter(|c| !c.is_control()).take(24).collect();
             } else if let Some(p) = parse(data) {
-                newest = Some(p);
+                let fid = p.from_id;
+                if st.primary_id == 0 && fid != 0 {
+                    st.primary_id = fid;
+                }
+                if fid == 0 || fid == st.primary_id {
+                    newest = Some(p);
+                } else {
+                    update_extra_peer(g, &mut st.extra_peers, fid, &p, now);
+                }
             }
         }
     }
@@ -1514,7 +1551,76 @@ fn remove_ghost_car(g: &Game, st: &mut State) {
     st.ghost_car_last = None;
 }
 
+fn update_extra_peer(g: &Game, extras: &mut BTreeMap<u32, ExtraPeer>, id: u32, peer: &Packet, now: u64) {
+    let Some((at, heading)) = peer.at else { return };
+    if let Some(ep) = extras.get_mut(&id) {
+        ep.seen_at = now;
+        if let Some(name) = peer.name.as_ref() {
+            if ep.name != *name {
+                ep.name = name.clone();
+                if let Some(b) = ep.blip {
+                    let _ = g.set_blip_name(b, name);
+                }
+            }
+        }
+        if let Some(ped) = g.ped_from_handle(ep.handle).filter(|p| p.is_alive()) {
+            let vel = peer.vel.unwrap_or(Vec3 { x: 0.0, y: 0.0, z: 0.0 });
+            let spd = sqrt(vel.x * vel.x + vel.y * vel.y);
+            let target = if spd > 0.4 {
+                Vec3 { x: at.x + vel.x * 0.08, y: at.y + vel.y * 0.08, z: at.z }
+            } else {
+                at
+            };
+            if let Ok(here) = ped.position() {
+                let d = dist(here, target);
+                if d > SNAP_M {
+                    let _ = ped.teleport(at);
+                    let _ = ped.set_heading(heading);
+                    ep.walking_to = None;
+                } else if d > NEAR_M || spd > 0.4 {
+                    let blend = if d > 7.0 || spd > 5.2 {
+                        Gait::Sprint
+                    } else {
+                        Gait::Blend((spd / 2.2).clamp(0.8, 3.0))
+                    };
+                    if ep.walking_to.is_none_or(|w| dist(w, target) > 0.45) {
+                        let _ = ped.go_to(target, blend);
+                        ep.walking_to = Some(target);
+                    }
+                } else if ep.walking_to.take().is_some() {
+                    let _ = ped.clear_tasks();
+                    let _ = ped.turn_to(heading, Some(400));
+                }
+            }
+        }
+    } else if extras.len() < 31 {
+        if let Ok(me) = g.player() {
+            if let Ok(model) = me.model() {
+                if let Ok(p) = g.spawn_ped(model, at, heading) {
+                    let _ = p.set_relationship_group(RelationshipGroup::PLAYER);
+                    let blip = g.add_blip_on_ped(BlipType::FRIENDLY, &p).ok();
+                    let name = peer.name.clone().unwrap_or_default();
+                    if let (Some(b), false) = (blip, name.is_empty()) {
+                        let _ = g.set_blip_name(b, &name);
+                    }
+                    dress_like_me(g, &p);
+                    if let Ok(handle) = p.handle() {
+                        extras.insert(id, ExtraPeer { handle, blip, name, seen_at: now, walking_to: None });
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn remove_all(g: &Game, st: &mut State) {
+    st.primary_id = 0;
+    for (_, ep) in core::mem::take(&mut st.extra_peers) {
+        delete_handle(g, ep.handle, false);
+        if let Some(b) = ep.blip {
+            let _ = g.remove_blip(b);
+        }
+    }
     if let Some(h) = st.ghost {
         match g.ped_from_handle(h) {
             // Si el juego no lo deja borrar, el handle se guarda para no crear otro encima.
@@ -1575,6 +1681,11 @@ fn parse(b: &[u8]) -> Option<Packet> {
                     if let Ok(n) = n.parse::<u64>() {
                         p.chat = Some((n, t.chars().filter(|c| !c.is_control()).take(100).collect()));
                     }
+                }
+            }
+            "ID" => {
+                if let Some(id) = u(0) {
+                    p.from_id = id as u32;
                 }
             }
             "A" => p.action = u(0).map(|w| (w as u32, u(1) == Some(1))),

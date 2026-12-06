@@ -34,7 +34,8 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::fmt::Write;
 
-use viper::net::Udp;
+mod net;
+use net::Udp;
 use viper::{BlipType, Chord, Flow, Game, Gait, Key, Mod, Model, RelationshipGroup, Result, ScriptHandle, Seat, Vec3};
 
 const TICK_MS: u64 = 33;
@@ -47,12 +48,12 @@ const SNAP_M: f32 = 15.0;
 /// Más cerca que esto: se queda quieto mirando a donde mira el otro.
 const NEAR_M: f32 = 0.45;
 /// El mundo que se copia: radio y cuántos autos y peatones como mucho.
-const WORLD_M: f32 = 120.0;
-const MAX_CARS: usize = 32;
-const MAX_PEDS: usize = 32;
+const WORLD_M: f32 = 180.0;
+const MAX_CARS: usize = 64;
+const MAX_PEDS: usize = 64;
 /// Por tick, para no trabar un frame: títeres creados y cosas propias borradas.
-const SPAWNS_PER_TICK: usize = 4;
-const DELETES_PER_TICK: usize = 10;
+const SPAWNS_PER_TICK: usize = 6;
+const DELETES_PER_TICK: usize = 16;
 /// La hora y el clima se corrigen cada tanto, no en cada tick.
 const WORLD_SYNC_MS: u64 = 2_000;
 
@@ -221,6 +222,59 @@ fn register(m: &mut Mod) {
     m.action("mp_where", Chord::new(Key::F5).shift(), move |g| where_is(g, &s.borrow()));
     // F5: el menú del multijugador (conectarse, lobby/personaje, entrar al mapa).
     m.menu(Key::F5, MpMenu { st, lobby_before: None, lobby_items: Vec::new(), lobby_cam: None, spawn_idx: 0, hour_idx: 1 });
+    // F4: menú rápido de emotes / acciones del personaje.
+    m.menu(Key::F4, EmoteMenu);
+}
+
+const EMOTE_PAGE: u32 = 10;
+struct EmoteMenu;
+
+impl viper::MenuHandler for EmoteMenu {
+    fn open(&mut self, _g: &Game<'_>) -> Result<viper::Page> {
+        Ok(viper::Page::new(
+            EMOTE_PAGE,
+            "Acciones / Emotes (F4)",
+            alloc::vec![
+                viper::Row::action("Pararse firme (Pose)").description("Mantiene postura firme en el lugar."),
+                viper::Row::action("Caminar relajado (Paseo)").description("Tu personaje camina tranquilo por la zona."),
+                viper::Row::action("Guardar arma").description("Guarda el arma actual."),
+                viper::Row::action("Usar / Recargar Armadura (+1)").description("Agrega 1 chaleco antibalas al inventario."),
+                viper::Row::action("Cancelar acción / Volver a control").description("Limpia cualquier animación activa."),
+            ],
+        ))
+    }
+
+    fn event(&mut self, g: &Game<'_>, menu: &mut viper::Menu, event: viper::menu::Event) -> Result<()> {
+        use viper::menu::Event;
+        match event {
+            Event::Selected { page: EMOTE_PAGE, row: 0 } => {
+                menu.close();
+                let _ = g.player()?.stand_still(Some(5000));
+                Ok(())
+            }
+            Event::Selected { page: EMOTE_PAGE, row: 1 } => {
+                menu.close();
+                let _ = g.player()?.wander();
+                Ok(())
+            }
+            Event::Selected { page: EMOTE_PAGE, row: 2 } => {
+                menu.close();
+                let _ = g.player()?.holster_weapon();
+                Ok(())
+            }
+            Event::Selected { page: EMOTE_PAGE, row: 3 } => {
+                menu.close();
+                let _ = g.player()?.give_armour(1);
+                g.notify("+1 Armadura agregada")
+            }
+            Event::Selected { page: EMOTE_PAGE, row: 4 } => {
+                menu.close();
+                let _ = g.player()?.clear_tasks();
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
 }
 
 const MP_MAIN: u32 = 1;
@@ -312,9 +366,10 @@ impl MpMenu {
             let st = self.st.borrow();
             if st.my_name.is_empty() { String::from("Jugador") } else { st.my_name.clone() }
         };
-        let mut rows = Vec::with_capacity(self.lobby_items.len() + 5);
+        let mut rows = Vec::with_capacity(self.lobby_items.len() + 6);
         rows.push(viper::Row::action(">>> ENTRAR AL MUNDO (SPAWN MP) <<<").detail(SPAWN_ZONES[self.spawn_idx].0).description("Confirma tu personaje y entrá al mundo compartido."));
         rows.push(viper::Row::action("Nombre del Personaje").detail(cur_name).description("Escribí tu nombre visible sobre la cabeza y en el chat."));
+        rows.push(viper::Row::action("PIN de Cuenta (Registro/Login)").detail("Proteger cuenta").description("Ingresá un PIN (4-8 dígitos) para registrar o verificar tu cuenta en el VPS."));
         rows.push(viper::Row::action("Zona de Spawn").detail(SPAWN_ZONES[self.spawn_idx].0).description("Pulsá para rotar entre spawn guardado/jugador o zonas del mapa."));
         rows.push(viper::Row::action("Hora del Mundo (Host)").detail(HOURS[self.hour_idx].0).description("Cambia la hora del servidor (se sincroniza con la otra PC)."));
         rows.push(viper::Row::action("Restaurar ropa original").description("Vuelve a ponerte todo lo que tenías al abrir el Lobby."));
@@ -435,12 +490,33 @@ impl viper::MenuHandler for MpMenu {
                 })
             }
             Event::Selected { page: MP_LOBBY, row: 2 } => {
+                let s = self.st.clone();
+                g.ask_text("PIN de tu cuenta (4-8 digitos)", "", move |g2, text| {
+                    if let Some(pin) = text.map(|t| t.trim().chars().filter(|c| c.is_ascii_alphanumeric()).take(12).collect::<String>()).filter(|t| t.len() >= 4) {
+                        let mut h: u64 = 0xcbf29ce484222325;
+                        for b in pin.as_bytes() {
+                            h ^= *b as u64;
+                            h = h.wrapping_mul(0x100000001b3);
+                        }
+                        let st = s.borrow();
+                        let name = if st.my_name.is_empty() { "Jugador" } else { st.my_name.as_str() };
+                        if let Some(udp) = st.udp.as_ref() {
+                            let mut msg = String::new();
+                            let _ = writeln!(msg, "AUTH {name} {h:016x}");
+                            udp.send(BRIDGE_PORT, msg.as_bytes());
+                        }
+                        let _ = g2.notify("PIN enviado al servidor para verificar cuenta...");
+                    }
+                    Ok(())
+                })
+            }
+            Event::Selected { page: MP_LOBBY, row: 3 } => {
                 self.spawn_idx = (self.spawn_idx + 1) % SPAWN_ZONES.len();
                 let mut msg = String::from("Zona de spawn: ");
                 msg.push_str(SPAWN_ZONES[self.spawn_idx].0);
                 g.notify(&msg)
             }
-            Event::Selected { page: MP_LOBBY, row: 3 } => {
+            Event::Selected { page: MP_LOBBY, row: 4 } => {
                 self.hour_idx = (self.hour_idx + 1) % HOURS.len();
                 let (label, h) = HOURS[self.hour_idx];
                 let _ = g.set_clock(h, 0);
@@ -448,7 +524,7 @@ impl viper::MenuHandler for MpMenu {
                 msg.push_str(label);
                 g.notify(&msg)
             }
-            Event::Selected { page: MP_LOBBY, row: 4 } => {
+            Event::Selected { page: MP_LOBBY, row: 5 } => {
                 if let Some(orig) = self.lobby_before {
                     let me = g.player()?;
                     let _ = orig.apply(g, &me, |_, _| Ok(()));
@@ -456,8 +532,8 @@ impl viper::MenuHandler for MpMenu {
                 }
                 Ok(())
             }
-            Event::Selected { page: MP_LOBBY, row } if row >= 5 => {
-                let idx = row - 5;
+            Event::Selected { page: MP_LOBBY, row } if row >= 6 => {
+                let idx = row - 6;
                 if let Some(item) = self.lobby_items.get(idx).copied() {
                     let me = g.player()?;
                     let now = viper::appearance::Outfit::of(g, &me)?;
@@ -555,9 +631,10 @@ fn name_tag(g: &Game, st: &State, movie: &mut Option<viper::Movie>) {
     };
 }
 
-/// Dibuja el historial de chat estilo SA-MP en la esquina superior izquierda (ultimas 6 lineas).
+/// Dibuja tu ping en vivo + historial de chat estilo SA-MP arriba a la izquierda.
 fn chat_hud(g: &Game, st: &State, movie: &mut Option<viper::Movie>) {
-    let show = st.on && !st.chat_log.is_empty() && g.now_ms().saturating_sub(st.chat_last_at) < 25_000;
+    let has_chat = !st.chat_log.is_empty() && g.now_ms().saturating_sub(st.chat_last_at) < 25_000;
+    let show = st.on && (st.ping_ms > 0 || has_chat);
     if movie.is_none() {
         if !show {
             return;
@@ -574,8 +651,17 @@ fn chat_hud(g: &Game, st: &State, movie: &mut Option<viper::Movie>) {
     }
     use viper::MovieArg;
     if show {
-        let joined = st.chat_log.join("\n");
-        let _ = mv.call(g, "root.tag", &[MovieArg::Num(0.14), MovieArg::Num(0.08), MovieArg::Str(&joined)]);
+        let mut text = String::new();
+        if st.ping_ms > 0 {
+            let _ = write!(text, "Blacksi MP · Ping: {} ms", st.ping_ms);
+        }
+        if has_chat {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(&st.chat_log.join("\n"));
+        }
+        let _ = mv.call(g, "root.tag", &[MovieArg::Num(0.14), MovieArg::Num(0.08), MovieArg::Str(&text)]);
     } else {
         let _ = mv.call(g, "root.tag", &[MovieArg::Num(-1.0), MovieArg::Num(-1.0), MovieArg::Str("")]);
     }
@@ -656,7 +742,11 @@ fn tick(g: &Game, st: &mut State) -> Result<()> {
         let mut buf = [0u8; 16384];
         while let Some(n) = udp.recv(&mut buf) {
             let data = &buf[..n];
-            if data.starts_with(b"RESTORE ") {
+            if data.starts_with(b"AUTH_OK") {
+                let _ = g.notify("Cuenta verificada en el VPS!");
+            } else if data.starts_with(b"AUTH_FAIL") {
+                let _ = g.notify("PIN incorrecto para ese nombre!");
+            } else if data.starts_with(b"RESTORE ") {
                 if let Ok(s) = core::str::from_utf8(&data[8..]) {
                     let parts: Vec<&str> = s.split_ascii_whitespace().collect();
                     if parts.len() >= 4 {

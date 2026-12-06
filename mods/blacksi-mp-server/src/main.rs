@@ -32,7 +32,14 @@ struct PlayerState {
 enum DbCmd {
     SavePlayer(PlayerState),
     LoadPlayer { name: String, addr: SocketAddr },
+    Auth { name: String, pin_hash: String, addr: SocketAddr },
     SaveWorld { hour: u32, minute: u32, weather: String },
+}
+
+enum DbReply {
+    Loaded(SocketAddr, PlayerState),
+    AuthOk(SocketAddr, &'static str),
+    AuthFail(SocketAddr),
 }
 
 fn unix_now() -> i64 {
@@ -42,10 +49,10 @@ fn unix_now() -> i64 {
         .unwrap_or(0)
 }
 
-fn spawn_db_worker(db_path: &str) -> (mpsc::Sender<DbCmd>, mpsc::Receiver<(SocketAddr, PlayerState)>) {
+fn spawn_db_worker(db_path: &str) -> (mpsc::Sender<DbCmd>, mpsc::Receiver<DbReply>) {
     let path = db_path.to_string();
     let (tx, rx) = mpsc::channel::<DbCmd>();
-    let (res_tx, res_rx) = mpsc::channel::<(SocketAddr, PlayerState)>();
+    let (res_tx, res_rx) = mpsc::channel::<DbReply>();
     std::thread::spawn(move || {
         let conn = match Connection::open(&path) {
             Ok(c) => c,
@@ -66,6 +73,11 @@ fn spawn_db_worker(db_path: &str) -> (mpsc::Sender<DbCmd>, mpsc::Receiver<(Socke
                  outfit TEXT NOT NULL DEFAULT '',
                  money INTEGER NOT NULL DEFAULT 9999999,
                  last_seen INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS accounts (
+                 name TEXT PRIMARY KEY,
+                 pin_hash TEXT NOT NULL,
+                 created_at INTEGER NOT NULL
              );
              CREATE TABLE IF NOT EXISTS world_state (
                  id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -110,7 +122,29 @@ fn spawn_db_worker(db_path: &str) -> (mpsc::Sender<DbCmd>, mpsc::Receiver<(Socke
                         },
                     );
                     if let Ok(p) = row {
-                        let _ = res_tx.send((addr, p));
+                        let _ = res_tx.send(DbReply::Loaded(addr, p));
+                    }
+                }
+                DbCmd::Auth { name, pin_hash, addr } => {
+                    let existing: Result<String, _> = conn.query_row(
+                        "SELECT pin_hash FROM accounts WHERE name = ?1",
+                        params![name],
+                        |r| r.get(0),
+                    );
+                    match existing {
+                        Ok(stored) if stored == pin_hash => {
+                            let _ = res_tx.send(DbReply::AuthOk(addr, "login"));
+                        }
+                        Ok(_) => {
+                            let _ = res_tx.send(DbReply::AuthFail(addr));
+                        }
+                        Err(_) => {
+                            let _ = conn.execute(
+                                "INSERT INTO accounts (name, pin_hash, created_at) VALUES (?1, ?2, ?3)",
+                                params![name, pin_hash, ts],
+                            );
+                            let _ = res_tx.send(DbReply::AuthOk(addr, "registered"));
+                        }
                     }
                 }
                 DbCmd::SaveWorld { hour, minute, weather } => {
@@ -174,7 +208,8 @@ fn run_vps(port: u16) {
     println!("  Escuchando en 0.0.0.0:{port}");
     println!("====================================================");
 
-    let mut peers: Vec<(SocketAddr, Instant)> = Vec::new();
+    let mut peers: Vec<(u32, SocketAddr, Instant)> = Vec::new();
+    let mut next_id: u32 = 1;
     let mut states: HashMap<SocketAddr, PlayerState> = HashMap::new();
     let mut vehicles: HashMap<u64, (String, Instant)> = HashMap::new();
     let mut peds: HashMap<u64, (String, Instant)> = HashMap::new();
@@ -190,37 +225,63 @@ fn run_vps(port: u16) {
         let mut did_work = false;
         while let Ok((n, from)) = sock.recv_from(&mut buf) {
             did_work = true;
+            // Consulta liviana de estado para el launcher (no registra al remitente como jugador)
+            if buf[..n].starts_with(b"STATUS") {
+                let names: Vec<String> = peers
+                    .iter()
+                    .filter_map(|(_, a, _)| states.get(a).map(|s| s.name.clone()))
+                    .collect();
+                let resp = format!("STATUS {} {}\n", peers.len(), names.join(","));
+                let _ = sock.send_to(resp.as_bytes(), from);
+                continue;
+            }
             let now = Instant::now();
-            if let Some(p) = peers.iter_mut().find(|(a, _)| *a == from) {
-                p.1 = now;
+            let sender_id = if let Some((id, _, t)) = peers.iter_mut().find(|(_, a, _)| *a == from) {
+                *t = now;
+                *id
             } else {
+                if peers.len() >= 32 {
+                    continue;
+                }
+                let id = next_id;
+                next_id = next_id.wrapping_add(1).max(1);
                 let role = if peers.is_empty() { "host" } else { "guest" };
-                peers.push((from, now));
+                peers.push((id, from, now));
                 states.entry(from).or_insert_with(|| PlayerState {
-                    name: format!("Player_{}", from.port()),
+                    name: format!("Player_{id}"),
                     money: 9_999_999,
                     ..Default::default()
                 });
-                println!("[VPS] Jugador conectado: {from} (rol={role}, total={})", peers.len());
+                println!("[VPS] Jugador #{id} conectado: {from} (rol={role}, total={}/32)", peers.len());
                 let _ = sock.send_to(format!("R {role}\n").as_bytes(), from);
                 // Enviar snapshot autoritativo del mundo (hora, clima, policia, autos, NPCs) al entrar
                 let mut snap = format!("T {world_hour} {world_min}\nW {world_weather}\nQ {world_wanted}\n");
-                for (line, _) in vehicles.values().take(32) {
+                for (line, _) in vehicles.values().take(64) {
                     snap.push_str(line);
                     snap.push('\n');
                 }
-                for (line, _) in peds.values().take(32) {
+                for (line, _) in peds.values().take(64) {
                     snap.push_str(line);
                     snap.push('\n');
                 }
                 let _ = sock.send_to(snap.as_bytes(), from);
-            }
+                id
+            };
             // Parseo rapido sin bloquear: PING/PONG + estado autoritativo (jugadores, autos, NPCs, policia)
             if let Ok(s) = std::str::from_utf8(&buf[..n]) {
                 let st = states.entry(from).or_default();
                 for line in s.lines() {
                     if let Some(ts) = line.strip_prefix("PING ") {
                         let _ = sock.send_to(format!("PONG {}\n", ts.trim()).as_bytes(), from);
+                    } else if let Some(rest) = line.strip_prefix("AUTH ") {
+                        let parts: Vec<&str> = rest.split_ascii_whitespace().collect();
+                        if parts.len() >= 2 {
+                            let _ = db_tx.send(DbCmd::Auth {
+                                name: parts[0].chars().take(24).collect(),
+                                pin_hash: parts[1].chars().take(32).collect(),
+                                addr: from,
+                            });
+                        }
                     } else if let Some(rest) = line.strip_prefix("U ") {
                         let name = rest.trim();
                         if !name.is_empty() && st.name != name {
@@ -272,18 +333,33 @@ fn run_vps(port: u16) {
                     }
                 }
             }
-            // Reenviar al resto de jugadores conectados
-            for (addr, _) in &peers {
+            // Reenviar al resto de jugadores conectados etiquetado con ID <sender_id>
+            let header = format!("ID {sender_id}\n");
+            let mut framed = Vec::with_capacity(header.len() + n);
+            framed.extend_from_slice(header.as_bytes());
+            framed.extend_from_slice(&buf[..n]);
+            for (_, addr, _) in &peers {
                 if *addr != from {
-                    let _ = sock.send_to(&buf[..n], addr);
+                    let _ = sock.send_to(&framed, addr);
                 }
             }
         }
 
-        // Enviar posiciones restauradas desde SQLite WAL a clientes que acaban de reconectar
-        while let Ok((addr, saved)) = db_rx.try_recv() {
-            let msg = format!("RESTORE {} {} {} {}\n", saved.x, saved.y, saved.z, saved.heading);
-            let _ = sock.send_to(msg.as_bytes(), addr);
+        // Respuestas asincronas de SQLite WAL (RESTORE / AUTH_OK / AUTH_FAIL)
+        while let Ok(reply) = db_rx.try_recv() {
+            match reply {
+                DbReply::Loaded(addr, saved) => {
+                    let msg = format!("RESTORE {} {} {} {}\n", saved.x, saved.y, saved.z, saved.heading);
+                    let _ = sock.send_to(msg.as_bytes(), addr);
+                }
+                DbReply::AuthOk(addr, kind) => {
+                    let msg = format!("AUTH_OK {kind}\n");
+                    let _ = sock.send_to(msg.as_bytes(), addr);
+                }
+                DbReply::AuthFail(addr) => {
+                    let _ = sock.send_to(b"AUTH_FAIL\n", addr);
+                }
+            }
         }
 
         // Persistir estado en SQLite WAL y purgar autos/NPCs viejos (> 10s) cada 5s
@@ -291,7 +367,7 @@ fn run_vps(port: u16) {
             last_save = Instant::now();
             vehicles.retain(|_, (_, t)| t.elapsed() < Duration::from_secs(10));
             peds.retain(|_, (_, t)| t.elapsed() < Duration::from_secs(10));
-            for (addr, _) in &peers {
+            for (_, addr, _) in &peers {
                 if let Some(st) = states.get(addr) {
                     let _ = db_tx.send(DbCmd::SavePlayer(st.clone()));
                 }
@@ -305,25 +381,29 @@ fn run_vps(port: u16) {
             }
         }
 
-        // Limpiar jugadores inactivos (> 15s) y refrescar roles cada 2s
+        // Limpiar jugadores inactivos (> 15s), avisar BYE <id> y refrescar roles cada 2s
         if last_role.elapsed() >= Duration::from_secs(2) {
             last_role = Instant::now();
             let mut dropped = Vec::new();
-            peers.retain(|(addr, t)| {
+            peers.retain(|(id, addr, t)| {
                 if t.elapsed() < Duration::from_secs(15) {
                     true
                 } else {
-                    dropped.push(*addr);
+                    dropped.push((*id, *addr));
                     false
                 }
             });
-            for addr in dropped {
+            for (id, addr) in dropped {
                 if let Some(st) = states.remove(&addr) {
                     let _ = db_tx.send(DbCmd::SavePlayer(st));
                 }
-                println!("[VPS] Jugador desconectado: {addr} (activos={})", peers.len());
+                let bye = format!("BYE {id}\n");
+                for (_, a, _) in &peers {
+                    let _ = sock.send_to(bye.as_bytes(), a);
+                }
+                println!("[VPS] Jugador #{id} desconectado: {addr} (activos={}/32)", peers.len());
             }
-            for (idx, (addr, _)) in peers.iter().enumerate() {
+            for (idx, (_, addr, _)) in peers.iter().enumerate() {
                 let role = if idx == 0 { "host" } else { "guest" };
                 let _ = sock.send_to(format!("R {role}\n").as_bytes(), addr);
             }

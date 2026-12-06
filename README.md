@@ -1,4 +1,25 @@
-# larp (Community Enhanced Fork)
+# Blacksi Port - Larp (v3.1.0)
+
+Fork de [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp) optimizado por **Blacksi Port** con launcher propio (`blacksi-launcher.exe`), perfil de compilación `dist` (`LTO fat`, `codegen-units = 1`, `znver4`), soporte nativo de `mods\` (`.dll` / `.asi`), y perfil automático de shader heap NVIDIA (`2048 MiB`).
+
+**Este repositorio no contiene archivos, binarios ni assets del juego.** Necesitás tu propia copia legal.
+
+### Qué incluye Blacksi Port - Larp v3.1.0
+- **`blacksi-launcher.exe` (v3.1.0):** launcher WebView2 adaptado a `larp.exe` con selector **Series X / Series S**, toggle de **`mods\`**, **`LARP_LEAVE_OUT`** (`NoDecalDefrag`, `NoHeatHaze`, `NoMotionBlur`), modo **Borderless/Ventana** y `SkipIntro`.
+- **Arquitectura Larp zero-copy + DXR:** `copies: 0.0 ms (0 MB/frame)`, Ray Tracing por hardware (`DXR Tier 1.1+`), recursos tiled D3D12 y liberación de PSOs a disco (**~4.3–5.2 GB de RAM**).
+- **Compilación `dist` (`LTO fat` + `znver4`):** binario optimizado con branding `Blacksi Port - Larp` en el título de ventana.
+- **Fix `0x887A0005` en NVIDIA con RT:** incluye `Subir_ShaderHeap_2GB_Admin.cmd` (`larp.exe nv-profile --mb 2048`).
+
+### Rendimiento medido (Ryzen 5 7500X3D + RTX 5060 Ti 16 GB + 24 GB DDR5)
+| Escenario | FPS Nativos | Con DLSS FG 3x | RAM | VRAM | Ray Tracing |
+|---|---|---|---|---|---|
+| **Series X — Interiores** | **53 FPS** (`18.9 ms`) | **158 FPS** | `4.9 GB` | `11.5 GB` | Activo (`285 MB`) |
+| **Series X — Exteriores (noche)** | **40–46 FPS** (`21.7–25 ms`) | **120–138 FPS** | `5.2 GB` | `6.2–6.5 GB` | Activo (`201 MB`) |
+| **Series S — Manejando** | **29 FPS** (`34.2 ms`) | **88 FPS** | `4.4 GB` | `8.1 GB` | Activo (`234 MB`) |
+
+---
+
+## Upstream: larp (Community Enhanced Fork)
 
 A modified version of [VIctory](https://github.com/Marvisak/VIctory), a
 compatibility layer that runs an Xbox Series title natively on Windows from

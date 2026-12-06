@@ -171,8 +171,11 @@ struct State {
     /// Estado en vivo del servidor consultado via STATUS.
     vps_online: bool,
     vps_players: u32,
+    vps_names: Vec<String>,
     /// Objetos/armas tirados en el suelo sincronizados por el servidor (id -> (weapon_hash, pos)).
     drops: BTreeMap<u64, (u32, Vec3)>,
+    /// Para detectar muerte local y avisar al Killfeed.
+    was_alive: bool,
 }
 
 viper::register!(register);
@@ -227,9 +230,52 @@ fn register(m: &mut Mod) {
     m.action("mp_where", Chord::new(Key::F5).shift(), move |g| where_is(g, &s.borrow()));
     // F5: el menú del multijugador (conectarse, lobby/personaje, entrar al mapa).
     let s_emote = st.clone();
+    let s_tab = st.clone();
     m.menu(Key::F5, MpMenu { st, lobby_before: None, lobby_items: Vec::new(), lobby_cam: None, spawn_idx: 0, hour_idx: 1 });
     // F4: menú rápido de emotes / acciones del personaje + tirar/recoger objetos.
     m.menu(Key::F4, EmoteMenu { st: s_emote });
+    // F8: Scoreboard tipo TAB (jugadores online + ping).
+    m.menu(Key::F8, ScoreboardMenu { st: s_tab });
+}
+
+const TAB_PAGE: u32 = 11;
+struct ScoreboardMenu {
+    st: Rc<RefCell<State>>,
+}
+
+impl viper::MenuHandler for ScoreboardMenu {
+    fn open(&mut self, _g: &Game<'_>) -> Result<viper::Page> {
+        let st = self.st.borrow();
+        if let Some(udp) = st.udp.as_ref() {
+            udp.send(BRIDGE_PORT, b"STATUS\n");
+        }
+        let mut rows = Vec::new();
+        let mut hdr = String::new();
+        let _ = write!(hdr, "Blacksi MP · {}/32 Online · Ping {}ms", st.vps_players.max(if st.on { 1 } else { 0 }), st.ping_ms);
+        if st.vps_names.is_empty() {
+            let me = if st.my_name.is_empty() { "Vos" } else { st.my_name.as_str() };
+            rows.push(viper::Row::action(me).detail(alloc::format!("{} ms · {}", st.ping_ms, if st.host { "Host" } else { "Guest" })));
+            if !st.peer_name.is_empty() {
+                rows.push(viper::Row::action(st.peer_name.clone()).detail(alloc::format!("{} ms", st.peer_ping_ms)));
+            }
+        } else {
+            for name in &st.vps_names {
+                let det = if *name == st.my_name {
+                    alloc::format!("{} ms (Vos)", st.ping_ms)
+                } else if *name == st.peer_name && st.peer_ping_ms > 0 {
+                    alloc::format!("{} ms", st.peer_ping_ms)
+                } else {
+                    String::from("Online")
+                };
+                rows.push(viper::Row::action(name.clone()).detail(det));
+            }
+        }
+        Ok(viper::Page::new(TAB_PAGE, hdr, rows))
+    }
+
+    fn event(&mut self, _g: &Game<'_>, _menu: &mut viper::Menu, _event: viper::menu::Event) -> Result<()> {
+        Ok(())
+    }
 }
 
 const EMOTE_PAGE: u32 = 10;
@@ -726,9 +772,9 @@ fn chat_hud(g: &Game, st: &State, movie: &mut Option<viper::Movie>) {
     if show {
         let mut text = String::new();
         if st.ping_ms > 0 {
-            let _ = write!(text, "Blacksi MP · {}ms  |  F5: Menu  F4: Emotes  T: Chat  Shift+F6: TP", st.ping_ms);
+            let _ = write!(text, "Blacksi MP · {}ms | F5:Menu F4:Emotes F8:Jugadores T:Chat", st.ping_ms);
         } else {
-            text.push_str("Blacksi MP  |  F5: Menu  F4: Emotes  T: Chat  Shift+F6: TP");
+            text.push_str("Blacksi MP | F5:Menu F4:Emotes F8:Jugadores T:Chat");
         }
         if has_chat {
             if !text.is_empty() {
@@ -839,11 +885,32 @@ fn tick(g: &Game, st: &mut State) -> Result<()> {
                         st.drops.remove(&id);
                     }
                 }
+            } else if data.starts_with(b"KILL ") {
+                if let Ok(s) = core::str::from_utf8(&data[5..]) {
+                    let victim = s.trim();
+                    if !victim.is_empty() {
+                        st.chat_log.push(alloc::format!("[Killfeed]: {victim} ha caido"));
+                        if st.chat_log.len() > 6 {
+                            st.chat_log.remove(0);
+                        }
+                        st.chat_last_at = now;
+                    }
+                }
             } else if data.starts_with(b"STATUS ") {
                 if let Ok(s) = core::str::from_utf8(&data[7..]) {
-                    if let Some(cnt) = s.split_ascii_whitespace().next().and_then(|v| v.parse::<u32>().ok()) {
+                    let mut it = s.splitn(2, ' ');
+                    if let Some(cnt) = it.next().and_then(|v| v.trim().parse::<u32>().ok()) {
                         st.vps_online = true;
                         st.vps_players = cnt;
+                        st.vps_names = it
+                            .next()
+                            .unwrap_or("")
+                            .trim()
+                            .split(',')
+                            .map(|x| x.trim())
+                            .filter(|x| !x.is_empty())
+                            .map(String::from)
+                            .collect();
                     }
                 }
             } else if data.starts_with(b"AUTH_OK") {
@@ -882,6 +949,17 @@ fn tick(g: &Game, st: &mut State) -> Result<()> {
         }
     }
     let me = g.player()?;
+    let alive = me.is_alive();
+    if st.was_alive && !alive {
+        let who = if st.my_name.is_empty() { String::from("Jugador") } else { st.my_name.clone() };
+        push_chat(st, now, "Killfeed", &alloc::format!("{who} ha caido"));
+        if let Some(udp) = st.udp.as_ref() {
+            let mut msg = String::new();
+            let _ = writeln!(msg, "KILL {who}");
+            udp.send(BRIDGE_PORT, msg.as_bytes());
+        }
+    }
+    st.was_alive = alive;
     let p = me.position()?;
     // En el menú y la carga el jugador está en el origen: no hay mundo donde poner al otro.
     if p.x.abs() < 50.0 && p.y.abs() < 50.0 {

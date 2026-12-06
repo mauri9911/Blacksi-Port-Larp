@@ -1,4 +1,4 @@
-{
+﻿{
   "mods": [
     {
       "id": "blacksi_mp",
@@ -6,8 +6,9 @@
       "version": "1.0.0",
       "author": "Blacksi",
       "description": "Multijugador Online/LAN 30 Hz + VPS Dedicado + Lobby + Chat SA-MP + Emotes.",
-      "file": "blacksi_mp.dll",
-      "url": "https://github.com/mauri9911/Blacksi-Port-Larp/releases/download/v3.6.0/blacksi_mp.dll"
+      "file": "blacksi_mp.zip",
+      "url": "https://github.com/mauri9911/Blacksi-Port-Larp/releases/download/v3.6.0/blacksi_mp.zip"
     }
   ]
 }
+

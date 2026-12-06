@@ -13100,7 +13100,8 @@ impl Meter {
             self.caption = Some(buffer);
         }
         let Some(caption) = &self.caption else { return };
-        let text = format!(" | larp {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame");
+        let ver = std::env::var("BLACKSI_VERSION").unwrap_or_else(|_| "3.0.0".to_string());
+        let text = format!(" | Blacksi Port - Larp v{ver} | {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame");
         let mut text: Vec<u16> = caption.iter().copied().chain(text.encode_utf16()).collect();
         text.push(0);
         // Setting the text waits for the window's thread (a title thread,

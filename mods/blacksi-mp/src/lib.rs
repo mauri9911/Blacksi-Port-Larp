@@ -188,6 +188,8 @@ struct State {
     /// ID del jugador principal + mapa de jugadores adicionales (3..32 simultaneos).
     primary_id: u32,
     extra_peers: BTreeMap<u32, ExtraPeer>,
+    /// Carrera compartida activa: (meta, nombre_meta).
+    race_goal: Option<(Vec3, String)>,
 }
 
 viper::register!(register);
@@ -404,6 +406,7 @@ const ROW_WHERE: usize = 4;
 const ROW_GOTO: usize = 5;
 const ROW_RIDE: usize = 6;
 const ROW_CHAT: usize = 7;
+const ROW_RACE: usize = 8;
 
 const SERVERS: &[(&str, &str)] = &[
     ("Blacksi MP Beta · VPS Ducks", "172.96.172.129:27960 · Oficial"),
@@ -560,6 +563,7 @@ impl viper::MenuHandler for MpMenu {
                 viper::Row::action("Ir hasta el otro jugador").description("A pie: aparecés al lado suyo (Shift+F6)."),
                 viper::Row::action("Subirme a su auto / bajarme").description("Atajo opcional (F6) además de la F nativa."),
                 viper::Row::action("Mandar mensaje").description("Atajo rápido: T."),
+                viper::Row::action("Actividad: Iniciar Carrera (Vice Beach)").description("Lanza una carrera sincronizada para todos los jugadores del servidor."),
             ],
         ))
     }
@@ -690,6 +694,20 @@ impl viper::MenuHandler for MpMenu {
             Event::Selected { page: MP_MAIN, row: ROW_CHAT } => {
                 menu.close();
                 chat(g, self.st.clone())
+            }
+            Event::Selected { page: MP_MAIN, row: ROW_RACE } => {
+                menu.close();
+                let goal = Vec3 { x: 1650.0, y: -1850.0, z: 12.0 };
+                let mut st = self.st.borrow_mut();
+                st.race_goal = Some((goal, String::from("Vice Beach")));
+                if let Some(udp) = st.udp.as_ref() {
+                    let mut msg = String::new();
+                    let _ = writeln!(msg, "RACE {} {} {} Vice_Beach", goal.x, goal.y, goal.z);
+                    udp.send(BRIDGE_PORT, msg.as_bytes());
+                }
+                let _ = g.big_message("CARRERA INICIADA", "Meta: Vice Beach (3-2-1-GO!)", 3.5);
+                push_chat(&mut st, g.now_ms(), "Carrera", "Carrera iniciada hacia Vice Beach!");
+                Ok(())
             }
             Event::Closed => {
                 self.stop_lobby_cam(g);
@@ -897,6 +915,35 @@ fn tick(g: &Game, st: &mut State) -> Result<()> {
                         st.drops.remove(&id);
                     }
                 }
+            } else if data.starts_with(b"RACE ") {
+                if let Ok(s) = core::str::from_utf8(&data[5..]) {
+                    let parts: Vec<&str> = s.split_ascii_whitespace().collect();
+                    if parts.len() >= 4 {
+                        if let (Ok(x), Ok(y), Ok(z)) = (parts[0].parse::<f32>(), parts[1].parse::<f32>(), parts[2].parse::<f32>()) {
+                            let label = parts[3].replace('_', " ");
+                            st.race_goal = Some((Vec3 { x, y, z }, label.clone()));
+                            let _ = g.big_message("CARRERA INICIADA", &alloc::format!("Meta: {label} (GO!)"), 3.5);
+                            st.chat_log.push(alloc::format!("[Carrera]: Meta -> {label}!"));
+                            if st.chat_log.len() > 6 {
+                                st.chat_log.remove(0);
+                            }
+                            st.chat_last_at = now;
+                        }
+                    }
+                }
+            } else if data.starts_with(b"WIN ") {
+                if let Ok(s) = core::str::from_utf8(&data[4..]) {
+                    let winner = s.trim();
+                    if !winner.is_empty() {
+                        st.race_goal = None;
+                        let _ = g.big_message("CARRERA TERMINADA", &alloc::format!("Ganador: {winner}!"), 4.0);
+                        st.chat_log.push(alloc::format!("[Carrera]: {winner} gano la carrera!"));
+                        if st.chat_log.len() > 6 {
+                            st.chat_log.remove(0);
+                        }
+                        st.chat_last_at = now;
+                    }
+                }
             } else if data.starts_with(b"BYE ") {
                 if let Ok(s) = core::str::from_utf8(&data[4..]) {
                     if let Ok(id) = s.trim().parse::<u32>() {
@@ -998,6 +1045,19 @@ fn tick(g: &Game, st: &mut State) -> Result<()> {
     }
     st.was_alive = alive;
     let p = me.position()?;
+    if let Some((goal, _)) = &st.race_goal {
+        if dist(p, *goal) < 15.0 {
+            let winner = if st.my_name.is_empty() { String::from("Jugador") } else { st.my_name.clone() };
+            st.race_goal = None;
+            if let Some(udp) = st.udp.as_ref() {
+                let mut msg = String::new();
+                let _ = writeln!(msg, "WIN {winner}");
+                udp.send(BRIDGE_PORT, msg.as_bytes());
+            }
+            let _ = g.big_message("GANASTE LA CARRERA!", &winner, 4.0);
+            push_chat(st, now, "Carrera", &alloc::format!("{winner} gano la carrera!"));
+        }
+    }
     // En el menú y la carga el jugador está en el origen: no hay mundo donde poner al otro.
     if p.x.abs() < 50.0 && p.y.abs() < 50.0 {
         return Ok(());

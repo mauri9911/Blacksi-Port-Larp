@@ -34,14 +34,25 @@ fn config_path() -> PathBuf {
 }
 
 fn defaults() -> Value {
+    let base = here();
+    let pick = |rel: &str| {
+        let p = base.join(rel);
+        if p.exists() { p.to_string_lossy().into_owned() } else { String::new() }
+    };
     json!({
-        "GameExe": "", "Runtime": "", "DataRoot": "F:\\victory-data", "AgilityDir": "", "StreamlineDir": "", "ViperExe": "",
+        "GameExe": "",
+        "Runtime": pick("bin\\larp.exe"),
+        "DataRoot": base.to_string_lossy().into_owned(),
+        "AgilityDir": pick("bin\\D3D12"),
+        "StreamlineDir": pick("bin\\dlss"),
+        "ViperExe": pick("viper-mods.exe"),
         "Console": "series-s", "Native1440p": false, "Upscaler": "quality", "DlssPreset": "k", "FrameGen": "off",
         "Fullscreen": true, "Af": "16", "Uncapped": true, "NoMotionBlur": true, "NoHeatHaze": true, "NoDecalDefrag": true,
         "Ambient": "1.2", "AmbientAir": "1.5",
         "ThinThreads": "auto", "WideThreads": "auto", "LandThreads": "auto", "BarMb": "auto",
-        "Mnk": false, "LogLevel": "warn", "AutoEnter": true, "SkipIntro": true, "ExtraEnv": "", "ModsEnabled": true,
-        "MpEnabled": false, "MpHost": false, "MpName": "", "MpPeer": "", "MpPort": "27960"
+        "Mnk": false, "LogLevel": "warn", "AutoEnter": false, "SkipIntro": true, "ExtraEnv": "", "ModsEnabled": true,
+        "MpEnabled": false, "MpHost": false, "MpName": "", "MpPeer": "", "MpPort": "27960",
+        "MpServer": "172.96.172.129:27960"
     })
 }
 

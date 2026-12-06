@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Blacksi Port</title>
+<style>
+:root{
+  --bg:#07070c; --panel:rgba(22,22,34,.62); --line:rgba(255,255,255,.08); --text:#f4f4f8; --muted:#9a9ab0;
+  --pink:#ff2d95; --violet:#8b5cf6; --cyan:#22d3ee; --green:#22c55e; --red:#ef4444;
+  --grad:linear-gradient(135deg,var(--pink),var(--violet) 55%,var(--cyan));
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI Variable","Segoe UI",system-ui,sans-serif;user-select:none}
+/* Fondo: atardecer de Vice con manchas que se mueven, grilla en perspectiva y grano */
+.bg{position:fixed;inset:0;overflow:hidden;z-index:0}
+.blob{position:absolute;border-radius:50%;filter:blur(90px);opacity:.55;animation:float 18s ease-in-out infinite alternate}
+.b1{width:620px;height:620px;background:#ff2d95;left:-160px;top:-180px}
+.b2{width:560px;height:560px;background:#7c3aed;right:-140px;top:60px;animation-duration:22s}
+.b3{width:520px;height:520px;background:#06b6d4;left:30%;bottom:-260px;animation-duration:26s;opacity:.35}
+@keyframes float{to{transform:translate(90px,60px) scale(1.15)}}
+.grid{position:absolute;left:-50%;right:-50%;bottom:-10%;height:55%;background-image:linear-gradient(rgba(255,45,149,.35) 1px,transparent 1px),linear-gradient(90deg,rgba(139,92,246,.35) 1px,transparent 1px);background-size:60px 60px;transform:perspective(420px) rotateX(62deg);mask-image:linear-gradient(to top,#000 10%,transparent 85%);animation:grid 3s linear infinite}
+@keyframes grid{to{background-position:0 60px}}
+.sun{position:absolute;width:340px;height:340px;right:14%;bottom:30%;border-radius:50%;background:linear-gradient(#ffd166,#ff2d95 60%,#7c3aed);opacity:.28;mask-image:repeating-linear-gradient(to bottom,#000 0 14px,transparent 14px 20px)}
+.grain{position:absolute;inset:0;opacity:.06;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='.9'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
+canvas#sparks{position:absolute;inset:0}
+/* Estructura */
+.app{position:relative;z-index:1;display:grid;grid-template-columns:230px 1fr;grid-template-rows:42px 1fr;height:100%}
+.titlebar{grid-column:1/3;display:flex;align-items:center;justify-content:space-between;padding:0 6px 0 18px;-webkit-app-region:drag}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:.3px}
+.logo{width:22px;height:22px;border-radius:7px;background:url(data:image/png;base64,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) center/cover;box-shadow:0 0 18px #ff2d9599}
+#langBtn{width:auto!important;padding:0 10px;font-size:12px;letter-spacing:.5px}#langBtn b{opacity:.45;font-weight:600}#langBtn b.on{opacity:1;color:#fff}
+.brand small{color:var(--muted);font-weight:500}
+.win{display:flex}
+.win button{width:46px;height:34px;border:0;background:transparent;color:var(--muted);font-size:16px;border-radius:8px;cursor:pointer;transition:.15s}
+.win button:hover{background:rgba(255,255,255,.08);color:#fff}
+.win button.x:hover{background:var(--red)}
+nav{padding:14px 12px;display:flex;flex-direction:column;gap:4px}
+nav a{display:flex;align-items:center;gap:12px;padding:11px 14px;border-radius:12px;color:var(--muted);cursor:pointer;font-weight:600;transition:.2s;position:relative}
+nav a svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2}
+nav a:hover{color:#fff;background:rgba(255,255,255,.05)}
+nav a.on{color:#fff;background:linear-gradient(90deg,rgba(255,45,149,.22),rgba(139,92,246,.10));box-shadow:inset 0 0 0 1px rgba(255,45,149,.25)}
+nav a.on::before{content:"";position:absolute;left:-12px;top:10px;bottom:10px;width:3px;border-radius:3px;background:var(--grad);box-shadow:0 0 12px var(--pink)}
+nav .spacer{flex:1}
+.hwcard{margin-top:auto;padding:12px 14px;border-radius:14px;background:var(--panel);border:1px solid var(--line);font-size:12px;color:var(--muted);backdrop-filter:blur(16px)}
+.hwcard b{color:var(--text);display:block;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+main{position:relative;overflow:hidden auto;padding:8px 28px 28px 8px}
+.page{display:none;animation:in .45s cubic-bezier(.2,.8,.2,1)}
+.page.on{display:block}
+@keyframes in{from{opacity:0;transform:translateY(14px) scale(.99);filter:blur(4px)}}
+h1{font-size:44px;line-height:1;font-weight:800;letter-spacing:-1px}
+h1 span{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 0 22px rgba(255,45,149,.45))}
+h2{font-size:20px;font-weight:700;margin-bottom:4px}
+.sub{color:var(--muted);margin:10px 0 22px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:18px 20px;backdrop-filter:blur(18px) saturate(140%);box-shadow:0 20px 60px rgba(0,0,0,.35)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}
+/* Hero */
+.hero{display:grid;grid-template-columns:1.3fr 1fr;gap:18px;align-items:stretch;margin-top:6px}
+.heroL{padding:34px 34px 30px;position:relative;overflow:hidden}
+.heroL::after{content:"VI";position:absolute;right:-10px;bottom:-60px;font-size:230px;font-weight:900;color:transparent;-webkit-text-stroke:2px rgba(255,255,255,.06)}
+.tag{display:inline-flex;gap:6px;align-items:center;padding:5px 11px;border-radius:99px;background:rgba(255,255,255,.06);border:1px solid var(--line);font-size:12px;color:var(--muted);margin-bottom:18px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
+.dot.live{background:var(--green);box-shadow:0 0 10px var(--green);animation:pulse 1.6s infinite}
+@keyframes pulse{50%{opacity:.35}}
+.play{margin-top:26px;position:relative;display:inline-flex;align-items:center;gap:14px;padding:18px 44px 18px 34px;border:0;border-radius:16px;cursor:pointer;color:#fff;font:800 20px "Segoe UI";letter-spacing:1px;background:var(--grad);background-size:200% 200%;animation:shift 6s ease infinite;box-shadow:0 10px 40px rgba(255,45,149,.45),0 0 0 1px rgba(255,255,255,.15) inset;transition:transform .2s,box-shadow .2s;overflow:hidden}
+.play:hover{transform:translateY(-2px) scale(1.02);box-shadow:0 16px 60px rgba(255,45,149,.65),0 0 0 1px rgba(255,255,255,.25) inset}
+.play:active{transform:scale(.98)}
+.play::after{content:"";position:absolute;top:0;left:-60%;width:40%;height:100%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.45),transparent);transform:skewX(-20deg);animation:shine 3.2s ease-in-out infinite}
+@keyframes shine{0%,60%{left:-60%}100%{left:130%}}
+@keyframes shift{50%{background-position:100% 50%}}
+.play svg{width:22px;height:22px;fill:#fff}
+.play.busy{pointer-events:none;filter:saturate(.6)}
+.quick{display:flex;gap:10px;margin-top:20px;flex-wrap:wrap}
+.chip{padding:7px 12px;border-radius:10px;background:rgba(255,255,255,.05);border:1px solid var(--line);font-size:12.5px;color:var(--muted)}
+.chip b{color:#fff}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:20px}
+.stat{padding:14px;border-radius:14px;background:rgba(0,0,0,.25);border:1px solid var(--line)}
+.stat small{color:var(--muted);font-size:11.5px;text-transform:uppercase;letter-spacing:1px}
+.stat div{font-size:30px;font-weight:800;font-variant-numeric:tabular-nums}
+.stat div i{font-style:normal;font-size:13px;color:var(--muted);margin-left:4px}
+.spark{grid-column:1/3;width:100%;height:84px;border-radius:14px;background:rgba(0,0,0,.25);border:1px solid var(--line)}
+/* Formularios */
+.row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:13px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border-bottom:0}
+.row label{font-weight:600}
+.row p{color:var(--muted);font-size:12.5px}
+.seg{display:inline-flex;padding:3px;border-radius:11px;background:rgba(0,0,0,.35);border:1px solid var(--line)}
+.seg button{border:0;background:transparent;color:var(--muted);padding:6px 12px;border-radius:8px;cursor:pointer;font:600 12.5px "Segoe UI";transition:.2s}
+.seg button.on{background:var(--grad);color:#fff;box-shadow:0 4px 14px rgba(255,45,149,.35)}
+.sw{position:relative;width:46px;height:26px;flex:none}
+.sw input{display:none}
+.sw span{position:absolute;inset:0;border-radius:99px;background:rgba(255,255,255,.12);cursor:pointer;transition:.25s}
+.sw span::after{content:"";position:absolute;left:3px;top:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:.25s cubic-bezier(.3,1.4,.5,1)}
+.sw input:checked+span{background:var(--grad);box-shadow:0 0 16px rgba(255,45,149,.5)}
+.sw input:checked+span::after{transform:translateX(20px)}
+input[type=text]{background:rgba(0,0,0,.35);border:1px solid var(--line);color:var(--text);border-radius:10px;padding:9px 12px;font:13px "Segoe UI";outline:0;transition:.2s;width:100%}
+input[type=text]:focus,textarea:focus{border-color:var(--pink);box-shadow:0 0 0 3px rgba(255,45,149,.2)}
+input.small{width:100px;text-align:center}
+textarea{width:100%;height:150px;resize:none;background:rgba(0,0,0,.35);border:1px solid var(--line);color:var(--text);border-radius:12px;padding:12px;font:12.5px Consolas,monospace;outline:0}
+.path{display:flex;gap:8px;width:62%}
+.btn{border:1px solid var(--line);background:rgba(255,255,255,.06);color:#fff;padding:9px 16px;border-radius:10px;cursor:pointer;font:600 13px "Segoe UI";transition:.2s;white-space:nowrap}
+.btn:hover{background:rgba(255,255,255,.12);transform:translateY(-1px)}
+.btn.pri{background:var(--grad);border:0;box-shadow:0 6px 20px rgba(255,45,149,.35)}
+.btn.danger:hover{background:var(--red)}
+input[type=range]{-webkit-appearance:none;width:200px;height:6px;border-radius:9px;background:linear-gradient(90deg,var(--pink) var(--p,50%),rgba(255,255,255,.12) var(--p,50%))}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 0 12px var(--pink);cursor:pointer}
+.rv{width:40px;text-align:right;font-variant-numeric:tabular-nums;color:var(--muted)}
+/* Mods */
+.mods{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
+.mod{position:relative;overflow:hidden;transition:transform .25s,box-shadow .25s}
+.mod:hover{transform:translateY(-4px);box-shadow:0 24px 70px rgba(255,45,149,.18)}
+.mod .cover{height:120px;margin:-18px -20px 14px;background:var(--grad);position:relative;display:grid;place-items:center;font-size:44px}
+.mod .cover::after{content:"";position:absolute;inset:0;background:linear-gradient(transparent,rgba(10,10,18,.85))}
+.mod h3{font-size:16px}
+.mod .meta{color:var(--muted);font-size:12px;margin:2px 0 10px}
+.mod p{color:#c9c9d8;font-size:13px;min-height:54px}
+.mod .acts{display:flex;gap:8px;margin-top:14px;align-items:center}
+.badge{font-size:11px;padding:3px 8px;border-radius:99px;background:rgba(34,197,94,.15);color:#4ade80;border:1px solid rgba(34,197,94,.3)}
+.badge.up{background:rgba(250,204,21,.12);color:#facc15;border-color:rgba(250,204,21,.3)}
+.empty{text-align:center;padding:50px;color:var(--muted)}
+/* Toast */
+#pre,.pre{position:fixed;inset:0;z-index:8;display:none;align-items:center;justify-content:center;background:rgba(8,6,14,.82);backdrop-filter:blur(10px)}
+#pre.on,.pre.on{display:flex}#pre .box,.pre .box{width:460px;padding:30px;border-radius:20px;background:rgba(20,20,30,.95);border:1px solid var(--line);text-align:center}
+#pre h2{margin:0 0 6px}#pre p{opacity:.75;margin:0 0 18px;font-size:13px}#pre .bar{height:12px;border-radius:8px;background:#ffffff14;overflow:hidden}
+#pre .bar i{display:block;height:100%;width:0;background:var(--grad);transition:width .4s}#pre .pct{font-size:40px;font-weight:800;margin:14px 0 4px}
+#toasts{position:fixed;right:22px;bottom:22px;display:flex;flex-direction:column;gap:10px;z-index:9}
+.toast{min-width:260px;max-width:380px;padding:13px 16px;border-radius:14px;background:rgba(20,20,30,.92);border:1px solid var(--line);backdrop-filter:blur(14px);box-shadow:0 16px 40px rgba(0,0,0,.5);animation:tin .35s cubic-bezier(.2,1.2,.4,1);border-left:3px solid var(--pink)}
+.toast.err{border-left-color:var(--red)}
+.toast.ok{border-left-color:var(--green)}
+@keyframes tin{from{opacity:0;transform:translateX(40px)}}
+::-webkit-scrollbar{width:8px}::-webkit-scrollbar-thumb{background:rgba(255,255,255,.12);border-radius:9px}
+pre.env{max-height:330px;overflow:auto;font:12px Consolas,monospace;color:#c9c9d8;white-space:pre-wrap}
+</style>
+</head>
+<body>
+<div class="bg"><div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div><div class="sun"></div><div class="grid"></div><canvas id="sparks"></canvas><div class="grain"></div></div>
+
+<div class="app">
+  <div class="titlebar" id="drag">
+    <div class="brand"><div class="logo"></div>SECRET AMERICAS <small>| Blacksi Port <span id="ver"></span></small></div>
+    <div class="win"><button id="langBtn" title="Idioma / Language"><b data-l="es">ES</b> <b data-l="en">EN</b></button><button onclick="call('minimize')">&#8211;</button><button class="x" onclick="call('close')">&#10005;</button></div>
+  </div>
+
+  <nav>
+    <a class="on" data-p="home"><svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8v10a1 1 0 0 1-1 1h-5v-7h-6v7H4a1 1 0 0 1-1-1z"/></svg>Inicio</a>
+    <a data-p="gfx"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 22h8M12 18v4"/></svg>Gráficos</a>
+    <a data-p="adv"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Avanzado</a>
+    <a data-p="mods"><svg viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4a2 2 0 0 0 1-1.7z"/><path d="M3.3 7L12 12l8.7-5M12 22V12"/></svg>Mods</a>
+    <a data-p="paths"><svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>Rutas</a>
+    <div class="spacer"></div>
+    <div class="hwcard"><span>CPU</span><b id="hwcpu">…</b><span>GPU</span><b id="hwgpu">…</b><span>RAM</span><b id="hwram">…</b></div>
+  </nav>
+
+  <main>
+    <!-- INICIO -->
+    <section class="page on" id="p-home">
+      <div class="hero">
+        <div class="card heroL">
+          <div class="tag"><span class="dot" id="dot"></span><span id="state">Listo para jugar</span></div>
+          <h1>Bienvenido a<br><span>Leonida.</span></h1>
+          <p class="sub" style="max-width:440px">Optimizado para NVIDIA RTX y Ryzen Zen 4. Elegí tu configuración y entrá directo a la ciudad.</p>
+          <button class="play" id="play"><svg viewBox="0 0 24 24"><path d="M7 4.5v15a1 1 0 0 0 1.5.9l12-7.5a1 1 0 0 0 0-1.8l-12-7.5A1 1 0 0 0 7 4.5z"/></svg><span>JUGAR</span></button>
+          <div class="quick" id="quick"></div>
+        </div>
+        <div class="card stats">
+          <div class="stat"><small>FPS</small><div id="sFps">--</div></div>
+          <div class="stat"><small>Frame</small><div id="sMs">--<i>ms</i></div></div>
+          <div class="stat"><small>FPS medio</small><div id="sAvg">--</div></div>
+          <div class="stat"><small>Draws</small><div id="sDraws">--</div></div>
+          <canvas class="spark" id="spark"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- GRAFICOS -->
+    <section class="page" id="p-gfx">
+      <h2>Gráficos</h2><p class="sub">Calidad de imagen, reescalado y efectos.</p>
+      <div class="cards">
+        <div class="card">
+          <div class="row"><div><label>Configuración automática</label><p>Mira tu procesador, tu placa de video y tu RAM, y elige los gráficos y los hilos que mejor le van a tu PC.</p></div><button class="btn pri" id="autoCfg" type="button">Configurar</button></div>
+          <div class="row"><div><label>Perfil de consola</label><p>Series X dibuja más, Series S va más rápido.</p></div><div class="seg" data-k="Console" data-o="series-s:Series S,series-x:Series X"></div></div>
+          <div class="row"><div><label>1440p nativo</label><p>Solo con perfil Series X.</p></div><label class="sw"><input type="checkbox" data-k="Native1440p"><span></span></label></div>
+          <div class="row"><div><label>Reescalado DLSS</label><p>DLAA en Series S se usa como Calidad.</p></div><div class="seg" data-k="Upscaler" data-o="quality:Calidad,balanced:Equil.,performance:Rend.,ultraperformance:Ultra,dlaa:DLAA,off:Off"></div></div>
+          <div class="row"><div><label>Preset DLSS</label><p>K = Transformer (DLSS 4).</p></div><div class="seg" data-k="DlssPreset" data-o="k:K,j:J,e:E,default:Auto"></div></div>
+          <div class="row"><div><label>Frame Generation</label><p>3x y 4x solo en RTX 50.</p></div><div class="seg" data-k="FrameGen" data-o="off:Off,2x:2x,3x:3x,4x:4x"></div></div>
+        </div>
+        <div class="card">
+          <div class="row"><div><label>Filtro anisotrópico</label></div><div class="seg" data-k="Af" data-o="off:Off,4:4x,8:8x,16:16x"></div></div>
+          <div class="row"><div><label>Luz ambiente</label><p>1.0 = original del juego.</p></div><div style="display:flex;gap:10px;align-items:center"><input type="range" min="0.5" max="2" step="0.05" data-k="Ambient"><span class="rv" data-rv="Ambient"></span></div></div>
+          <div class="row"><div><label>Luz del aire</label></div><div style="display:flex;gap:10px;align-items:center"><input type="range" min="0.5" max="2.5" step="0.05" data-k="AmbientAir"><span class="rv" data-rv="AmbientAir"></span></div></div>
+          <div class="row"><div><label>Pantalla completa 1:1</label><p>F11 alterna en el juego.</p></div><label class="sw"><input type="checkbox" data-k="Fullscreen"><span></span></label></div>
+          <div class="row"><div><label>Sin tope de 30 FPS</label></div><label class="sw"><input type="checkbox" data-k="Uncapped"><span></span></label></div>
+          <div class="row"><div><label>Sin motion blur</label></div><label class="sw"><input type="checkbox" data-k="NoMotionBlur"><span></span></label></div>
+          <div class="row"><div><label>Sin aire borroso (heat haze)</label></div><label class="sw"><input type="checkbox" data-k="NoHeatHaze"><span></span></label></div>
+          <div class="row"><div><label>Sin manchas de noche</label><p>Saca el decal defrag.</p></div><label class="sw"><input type="checkbox" data-k="NoDecalDefrag"><span></span></label></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- AVANZADO -->
+    <section class="page" id="p-adv">
+      <h2>Avanzado</h2><p class="sub">"auto" elige según tus núcleos y tu RAM.</p>
+      <div class="cards">
+        <div class="card">
+          <div class="row"><div><label>Hilos de traducción</label><p>VICTORY_THIN_THREADS</p></div><input type="text" class="small" data-k="ThinThreads"></div>
+          <div class="row"><div><label>Hilos de refresco</label><p>VICTORY_WIDE_THREADS</p></div><input type="text" class="small" data-k="WideThreads"></div>
+          <div class="row"><div><label>Hilos de copia de vuelta</label><p>VICTORY_LAND_THREADS</p></div><input type="text" class="small" data-k="LandThreads"></div>
+          <div class="row"><div><label>Ventanas ReBAR (MB)</label><p>VICTORY_WINDOWS_BAR_MB</p></div><input type="text" class="small" data-k="BarMb"></div>
+          <div class="row"><div><label>Nivel de log</label></div><div class="seg" data-k="LogLevel" data-o="warn:Normal,info:Detallado,debug:Debug"></div></div>
+          <div class="row"><div><label>Teclado y mouse</label><p>bindings.ini junto al runtime.</p></div><label class="sw"><input type="checkbox" data-k="Mnk"><span></span></label></div>
+          <div class="row"><div><label>Saltear intro</label><p>Saltea los logos y videos del inicio (no los fondos del menú).</p></div><label class="sw"><input type="checkbox" data-k="SkipIntro"><span></span></label></div>
+          <div class="row"><div><label>Enter automático</label><p>Pasa los menús hasta la ciudad.</p></div><label class="sw"><input type="checkbox" data-k="AutoEnter"><span></span></label></div>
+        </div>
+        <div class="card">
+          <label>Variables extra</label><p class="sub" style="margin:4px 0 10px">VICTORY_X=valor, una por línea. Ganan sobre todo lo demás.</p>
+          <textarea data-k="ExtraEnv" spellcheck="false" placeholder="VICTORY_CARD_STEPS=1"></textarea>
+          <div style="margin-top:12px;display:flex;gap:8px"><button class="btn" id="sendReport" type="button">Enviar reporte</button> <button class="btn" id="showEnv">Ver variables finales</button></div>
+          <pre class="env" id="envOut" style="margin-top:12px"></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- MODS -->
+    <section class="page" id="p-mods">
+      <div style="display:flex;justify-content:space-between;align-items:end"><div><h2>Librería de mods</h2><p class="sub">Mods oficiales de Blacksi Port. Se instalan en la carpeta del juego y los carga VIper.</p></div>
+      <div style="display:flex;gap:10px;align-items:center;margin-bottom:22px"><span style="color:var(--muted)">Cargar mods</span><label class="sw"><input type="checkbox" data-k="ModsEnabled"><span></span></label><button class="btn" id="refresh">Actualizar</button></div></div>
+      <div class="card" style="margin-bottom:18px">
+        <div class="row"><div><label>Multijugador (Blacksi MP)</label><p>Necesita el mod instalado en las dos PCs. Pasale tu IP al otro; por internet usen Radmin VPN o ZeroTier.</p></div><label class="sw"><input type="checkbox" data-k="MpEnabled"><span></span></label></div>
+        <div class="row"><div><label>Tu nombre</label><p>Lo ve el otro jugador en tu punto del mapa.</p></div><input type="text" data-k="MpName" maxlength="24" style="width:220px"></div>
+        <div class="row"><div><label>Soy el anfitrión</label><p>El mundo del anfitrión manda: su hora, su clima y su tráfico y peatones cercanos se copian en el juego del otro. Activalo en una sola de las dos PCs.</p></div><label class="sw"><input type="checkbox" data-k="MpHost"><span></span></label></div>
+        <div class="row"><div><label>IP del otro jugador</label><p>Ej: 26.10.20.30 (puerto opcional, :27960).</p></div><input type="text" data-k="MpPeer" style="width:220px"></div>
+        <div class="row"><div><label>Puerto UDP</label><p>El mismo en las dos PCs.</p></div><input type="text" class="small" data-k="MpPort"></div>
+        <div class="row"><div><label>Tus IPs</label><p id="myIps">…</p></div><button class="btn" id="copyIp">Copiar</button></div>
+      </div>
+      <div class="mods" id="modList"><div class="empty">Cargando…</div></div>
+    </section>
+
+    <!-- RUTAS -->
+    <section class="page" id="p-paths">
+      <h2>Rutas</h2><p class="sub">Dónde está cada cosa. Se guarda al lado del launcher (blacksi.json).</p>
+      <div class="card">
+        <div class="row"><div><label>Juego</label><p>game_scarlett_master.exe de tu dump.</p></div><div class="path"><input type="text" data-k="GameExe"><button class="btn" data-pick="GameExe">Elegir</button></div></div>
+        <div class="row"><div><label>Runtime</label><p>victory.exe de Blacksi Port.</p></div><div class="path"><input type="text" data-k="Runtime"><button class="btn" data-pick="Runtime">Elegir</button></div></div>
+        <div class="row"><div><label>Datos</label><p>Caché de shaders, logs y telemetría.</p></div><div class="path"><input type="text" data-k="DataRoot"><button class="btn" data-pick="DataRoot" data-folder>Elegir</button></div></div>
+        <div class="row"><div><label>Partida guardada</label><p>"Bajar" instala una partida con el prólogo ya pasado. Exportar/Importar pasan la tuya a otra PC. La actual siempre queda de respaldo.</p></div><div><button class="btn" id="saveDl" type="button">Bajar</button> <button class="btn" id="saveExp" type="button">Exportar</button> <button class="btn pri" id="saveImp" type="button">Importar</button></div></div>
+        <div class="row"><div><label>Componentes (Agility SDK + DLSS)</label><p>Los baja de Microsoft y NVIDIA, los verifica e instala solos al lado del launcher (~310 MB).</p></div><button class="btn pri" id="depsBtn" type="button">Instalar componentes</button></div>
+        <div class="row"><div><label>Agility SDK</label><p>Opcional (Windows 10).</p></div><div class="path"><input type="text" data-k="AgilityDir"><button class="btn" data-pick="AgilityDir" data-folder>Elegir</button></div></div>
+        <div class="row"><div><label>Streamline / DLSS</label><p>Opcional.</p></div><div class="path"><input type="text" data-k="StreamlineDir"><button class="btn" data-pick="StreamlineDir" data-folder>Elegir</button></div></div>
+        <div class="row"><div><label>VIper</label><p>Necesario para cargar mods.</p></div><div class="path"><input type="text" data-k="ViperExe"><button class="btn" data-pick="ViperExe">Elegir</button></div></div>
+      </div>
+      <div style="margin-top:16px"><button class="btn pri" id="save">Guardar</button></div>
+    </section>
+  </main>
+</div>
+<div id="pre"><div class="box"><h2>Precarga de shaders</h2><p>Primera vez con esta versión: se traducen los shaders y se preparan las pipelines para que el juego no se trabe. Tarda unos minutos y se hace una sola vez.</p><div class="pct" id="prePct">0%</div><div style="opacity:.8;margin-bottom:12px" id="preStage">Empezando…</div><div class="bar"><i id="preBar"></i></div></div></div>
+<div id="rep" class="pre"><div class="box" style="width:620px;text-align:left"><h2 id="repH">Reporte anónimo</h2><p>Se guarda en tu escritorio un zip (reporte-blacksi.zip) con esto y los logs, sin tu usuario, rutas personales ni IPs. Mandáselo a Mauricio por WhatsApp o Discord; no hace falta cuenta.</p><pre id="repBody" style="max-height:300px;overflow:auto;font-size:11px;background:#0006;padding:10px;border-radius:10px;white-space:pre-wrap"></pre><div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px"><button class="btn" id="repNo">No, gracias</button><button class="btn pri" id="repYes">Guardar reporte</button></div></div></div>
+<div id="toasts"></div>
+
+<script>
+// ---- Idioma (ES/EN): diccionario español → inglés; el resto queda igual ----
+const EN={
+'"Bajar" instala una partida con el prólogo ya pasado. Exportar/Importar pasan la tuya a otra PC. La actual siempre queda de respaldo.':'"Download" installs a save past the prologue. Export/Import move yours to another PC. Your current one is always kept as a backup.',
+'"auto" elige según tus núcleos y tu RAM.':'"auto" picks by your cores and RAM.',
+'1.0 = original del juego.':'1.0 = the game\'s original.',
+'1440p nativo':'Native 1440p',
+'3x y 4x solo en RTX 50.':'3x and 4x on RTX 50 only.',
+'Actualizar':'Refresh','Avanzado':'Advanced','Bajar':'Download','Bienvenido a':'Welcome to',
+'Caché de shaders, logs y telemetría.':'Shader cache, logs and telemetry.',
+'Calidad':'Quality','Calidad de imagen, reescalado y efectos.':'Image quality, upscaling and effects.',
+'Cargando…':'Loading…','Cargar mods':'Load mods','Componentes (Agility SDK + DLSS)':'Components (Agility SDK + DLSS)',
+'Configuración automática':'Automatic setup','Configurar':'Set up','Copiar':'Copy',
+'DLAA en Series S se usa como Calidad.':'DLAA on Series S is used as Quality.',
+'Datos':'Data','Detallado':'Verbose','Dónde está cada cosa. Se guarda al lado del launcher (blacksi.json).':'Where everything is. Saved next to the launcher (blacksi.json).',
+'Ej: 26.10.20.30 (puerto opcional, :27960).':'E.g. 26.10.20.30 (optional port, :27960).',
+'El mismo en las dos PCs.':'The same on both PCs.',
+'El mundo del anfitrión manda: su hora, su clima y su tráfico y peatones cercanos se copian en el juego del otro. Activalo en una sola de las dos PCs.':'The host\'s world rules: its time, weather and nearby traffic and pedestrians are copied into the other game. Turn it on in only one of the two PCs.',
+'Elegir':'Browse','Empezando…':'Starting…','Enter automático':'Auto Enter','Enviar reporte':'Send report','Equil.':'Bal.',
+'Exportar':'Export','F11 alterna en el juego.':'F11 toggles it in game.','FPS medio':'Avg FPS','Filtro anisotrópico':'Anisotropic filtering',
+'Gráficos':'Graphics','Guardar':'Save','Guardar reporte':'Save report','Hilos de copia de vuelta':'Copy-back threads','Hilos de refresco':'Refresh threads','Hilos de traducción':'Translation threads',
+'IP del otro jugador':'Other player\'s IP','Importar':'Import','Inicio':'Home','Instalar componentes':'Install components','JUGAR':'PLAY','Juego':'Game',
+'Librería de mods':'Mod library','Listo para jugar':'Ready to play','Lo ve el otro jugador en tu punto del mapa.':'The other player sees it on your map blip.',
+'Los baja de Microsoft y NVIDIA, los verifica e instala solos al lado del launcher (~310 MB).':'Downloads them from Microsoft and NVIDIA, verifies and installs them next to the launcher (~310 MB).',
+'Luz ambiente':'Ambient light','Luz del aire':'Air light',
+'Mira tu procesador, tu placa de video y tu RAM, y elige los gráficos y los hilos que mejor le van a tu PC.':'Looks at your CPU, graphics card and RAM, and picks the graphics and threads that suit your PC best.',
+'Mods oficiales de Blacksi Port. Se instalan en la carpeta del juego y los carga VIper.':'Official Blacksi Port mods. They install into the game folder and VIper loads them.',
+'Multijugador (Blacksi MP)':'Multiplayer (Blacksi MP)','Necesario para cargar mods.':'Needed to load mods.',
+'Necesita el mod instalado en las dos PCs. Pasale tu IP al otro; por internet usen Radmin VPN o ZeroTier.':'Needs the mod on both PCs. Give your IP to the other player; over the internet use Radmin VPN or ZeroTier.',
+'Nivel de log':'Log level','No, gracias':'No, thanks','Opcional (Windows 10).':'Optional (Windows 10).','Opcional.':'Optional.',
+'Optimizado para NVIDIA RTX y Ryzen Zen 4. Elegí tu configuración y entrá directo a la ciudad.':'Optimized for NVIDIA RTX and Ryzen Zen 4. Pick your settings and go straight into the city.',
+'Pantalla completa 1:1':'Fullscreen 1:1','Partida guardada':'Saved game','Pasa los menús hasta la ciudad.':'Skips the menus into the city.',
+'Perfil de consola':'Console profile','Precarga de shaders':'Shader precache',
+'Primera vez con esta versión: se traducen los shaders y se preparan las pipelines para que el juego no se trabe. Tarda unos minutos y se hace una sola vez.':'First time with this version: shaders are translated and pipelines prepared so the game doesn\'t stutter. It takes a few minutes, only once.',
+'Puerto UDP':'UDP port','Reescalado DLSS':'DLSS upscaling','Rend.':'Perf.','Reporte anónimo':'Anonymous report','Rutas':'Paths',
+'Saca el decal defrag.':'Removes the decal defrag.','Saltea los logos y videos del inicio (no los fondos del menú).':'Skips the startup logos and videos (not the menu backgrounds).','Saltear intro':'Skip intro',
+'Se guarda en tu escritorio un zip (reporte-blacksi.zip) con esto y los logs, sin tu usuario, rutas personales ni IPs. Mandáselo a Mauricio por WhatsApp o Discord; no hace falta cuenta.':'A zip (reporte-blacksi.zip) with this and the logs is saved to your desktop, without your user name, personal paths or IPs. Send it to the port\'s author on Discord; no account needed.',
+'Series X dibuja más, Series S va más rápido.':'Series X draws more, Series S runs faster.','Sin aire borroso (heat haze)':'No heat haze','Sin manchas de noche':'No night smudges','Sin motion blur':'No motion blur','Sin tope de 30 FPS':'No 30 FPS cap',
+'Solo con perfil Series X.':'Series X profile only.','Soy el anfitrión':'I\'m the host','Teclado y mouse':'Keyboard and mouse','Tu nombre':'Your name','Tus IPs':'Your IPs',
+'VICTORY_X=valor, una por línea. Ganan sobre todo lo demás.':'VICTORY_X=value, one per line. They override everything else.',
+'Variables extra':'Extra variables','Ventanas ReBAR (MB)':'ReBAR windows (MB)','Ver variables finales':'Show final variables','bindings.ini junto al runtime.':'bindings.ini next to the runtime.',
+'game_scarlett_master.exe de tu dump.':'game_scarlett_master.exe from your dump.','victory.exe de Blacksi Port.':'Blacksi Port\'s victory.exe.',
+'Juego en marcha':'Game running','Configuración guardada':'Settings saved','El juego se cerró con un error':'The game closed with an error',
+'Elegí el juego y el runtime en Rutas para empezar.':'Pick the game and the runtime in Paths to start.','Ultra rend.':'Ultra perf.',
+'Primera vez con esta versión: al darle JUGAR se precargan los shaders y pipelines (unos minutos, una sola vez) para que el juego no se trabe.':'First time with this version: pressing PLAY precaches shaders and pipelines (a few minutes, only once) so the game doesn\'t stutter.',
+'INICIANDO…':'STARTING…','Bajando…':'Downloading…','IP copiada':'IP copied','Reinstalar':'Reinstall','Instalando…':'Installing…',
+'Todavía no hay mods publicados. El primero va a ser el multijugador.':'No mods published yet.','Sin DLSS':'No DLSS','Equilibrado':'Balanced','Rendimiento':'Performance','Consola':'Console','sin red':'no network',
+'Instalar':'Install','Instalado':'Installed','Quitar':'Remove','Desinstalar':'Uninstall','Actualizar a':'Update to'
+};
+// Pedazos de avisos armados al momento (del launcher o de errores): se cambian dentro del texto.
+const EN_PARTS=[
+['Archivos al día con GitHub','Files up to date with GitHub'],['Hay una versión nueva','A new version is out'],['actualizando…','updating…'],
+['Desactualizado: ','Outdated: '],['Bajá la ','Download '],[' de GitHub.',' from GitHub.'],['No pude verificar con GitHub: ','Could not check GitHub: '],
+['Configurado: ','Set up: '],[' núcleos → ',' cores → '],[' hilos por grupo; ',' threads per group; '],[' de video → ',' of video memory → '],[' y Frame Generation ',' and Frame Generation '],
+['apagado','off'],[' de RAM → perfil ',' of RAM → profile '],['memoria desconocida','unknown memory'],['sin DLSS (no es RTX)','no DLSS (not RTX)'],
+['Instalando ','Installing '],['Bajando ','Downloading '],['Instalado: ','Installed: '],['Los componentes ya estaban instalados','Components were already installed'],
+['Partida guardada en ','Save stored at '],['Partida importada','Save imported'],[' (la anterior quedó en ',' (the previous one is at '],
+['Reporte guardado en el escritorio','Report saved to the desktop'],[': mandáselo a Mauricio.',': send it to the port\'s author.'],
+['Precarga lista','Precache done'],['Traduciendo shaders','Translating shaders'],['Preparando pipelines','Preparing pipelines'],
+['Elegí el ejecutable del juego.','Pick the game executable.'],['Elegí el victory.exe del port.','Pick the port\'s victory.exe.'],
+['No hay ninguna salida de audio activa','There is no active audio output'],['Cerrá el juego antes de','Close the game before'],
+[' · requiere ',' · requires '],['No se pudo actualizar: ','Could not update: '],['launcher (hay v','launcher (v'],[' disponible)',' available)'],
+['Guardado','Saved'],['Cancelado','Cancelled'],[' y ',' and ']
+];
+let LANG="es";
+function tr(s){
+  if(LANG!=="en"||!s)return s;
+  const k=s.trim(); if(EN[k]!==undefined)return s.replace(k,EN[k]);
+  let o=s; for(const[a,b]of EN_PARTS)o=o.split(a).join(b); return o;
+}
+// El texto original (español) de cada nodo traducido, para volver sin recargar la ventana.
+const ORIG=new WeakMap();
+const MINE=new WeakMap(); // lo último que escribió el traductor en cada nodo
+function setText(n,t){if(t!==n.nodeValue){if(!ORIG.has(n))ORIG.set(n,n.nodeValue);MINE.set(n,t);n.nodeValue=t;}}
+function skip(n){return /^(SCRIPT|STYLE)$/.test(n.parentNode&&n.parentNode.nodeName);}
+function walkText(root,f){
+  const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,{acceptNode:n=>skip(n)?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT});let n;
+  while((n=w.nextNode()))f(n);
+}
+function translateNode(root){
+  if(LANG!=="en")return;
+  walkText(root,n=>setText(n,tr(n.nodeValue)));
+  root.querySelectorAll&&root.querySelectorAll("[placeholder],[title]").forEach(e=>{
+    if(e.placeholder){e.dataset.phEs??=e.placeholder;e.placeholder=tr(e.dataset.phEs);}
+    if(e.title){e.dataset.tiEs??=e.title;e.title=tr(e.dataset.tiEs);}});
+}
+function untranslate(){
+  walkText(document.body,n=>{if(ORIG.has(n)){n.nodeValue=ORIG.get(n);ORIG.delete(n);}});
+  document.querySelectorAll("[data-ph-es]").forEach(e=>e.placeholder=e.dataset.phEs);
+  document.querySelectorAll("[data-ti-es]").forEach(e=>e.title=e.dataset.tiEs);
+}
+new MutationObserver(ms=>{if(LANG!=="en")return;for(const m of ms){
+  // Un texto que el launcher reescribe (estado, avisos) es español nuevo: se olvida el original viejo.
+  if(m.type==="characterData"&&!skip(m.target)&&MINE.get(m.target)!==m.target.nodeValue){ORIG.delete(m.target);setText(m.target,tr(m.target.nodeValue));}
+  m.addedNodes.forEach(n=>n.nodeType===3?(skip(n)||setText(n,tr(n.nodeValue))):translateNode(n));}})
+  .observe(document.body,{childList:true,subtree:true,characterData:true});
+function setLang(l){LANG=l;document.documentElement.lang=l;document.querySelectorAll("#langBtn b").forEach(b=>b.classList.toggle("on",b.dataset.l===l));
+  if(l==="en")translateNode(document.body);else untranslate();}
+
+// ---- Puente con Rust ----
+let seq=0;const waiting={};
+function call(cmd,args={}){return new Promise((ok,err)=>{const id=++seq;waiting[id]={ok,err};window.ipc.postMessage(JSON.stringify({id,cmd,args}));if(["drag","minimize","close"].includes(cmd))ok();});}
+window.__reply=(id,good,data)=>{const w=waiting[id];if(!w)return;delete waiting[id];good?w.ok(data):w.err(data);};
+function toast(msg,kind=""){const t=document.createElement("div");t.className="toast "+kind;t.textContent=tr(String(msg));toasts.appendChild(t);setTimeout(()=>{t.style.transition=".4s";t.style.opacity=0;t.style.transform="translateX(40px)";setTimeout(()=>t.remove(),400)},4200);}
+
+let cfg={},hw={};
+document.getElementById("drag").addEventListener("mousedown",e=>{if(!e.target.closest("button"))call("drag")});
+
+// ---- Navegacion ----
+document.querySelectorAll("nav a[data-p]").forEach(a=>a.onclick=()=>{
+  document.querySelectorAll("nav a").forEach(x=>x.classList.toggle("on",x===a));
+  document.querySelectorAll(".page").forEach(p=>p.classList.toggle("on",p.id==="p-"+a.dataset.p));
+  if(a.dataset.p==="mods")loadMods();
+});
+
+// ---- Enlazar controles a la config ----
+let saveT;function changed(){clearTimeout(saveT);saveT=setTimeout(()=>call("save",{config:cfg}).catch(()=>{}),500);quick();}
+function bind(){
+  document.querySelectorAll(".seg").forEach(s=>{
+    const k=s.dataset.k;s.innerHTML="";
+    s.dataset.o.split(",").forEach(p=>{const[v,l]=p.split(":");const b=document.createElement("button");b.textContent=l;b.classList.toggle("on",String(cfg[k])===v);
+      b.onclick=()=>{cfg[k]=v;s.querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b));changed();};s.appendChild(b);});
+  });
+  document.querySelectorAll("input[type=checkbox][data-k]").forEach(i=>{i.checked=!!cfg[i.dataset.k];i.onchange=()=>{cfg[i.dataset.k]=i.checked;changed();}});
+  document.querySelectorAll("input[type=text][data-k],textarea[data-k]").forEach(i=>{i.value=cfg[i.dataset.k]??"";i.oninput=()=>{cfg[i.dataset.k]=i.value;changed();}});
+  document.querySelectorAll("input[type=range][data-k]").forEach(i=>{const k=i.dataset.k,rv=document.querySelector(`[data-rv=${k}]`);
+    const paint=()=>{i.style.setProperty("--p",((i.value-i.min)/(i.max-i.min)*100)+"%");rv.textContent=(+i.value).toFixed(2);};
+    i.value=cfg[k];paint();i.oninput=()=>{cfg[k]=i.value;paint();changed();};});
+  document.querySelectorAll("[data-pick]").forEach(b=>b.onclick=async()=>{const k=b.dataset.pick;
+    const p=await call("pick",{folder:b.hasAttribute("data-folder"),label:k});if(p){cfg[k]=p;document.querySelector(`input[data-k=${k}]`).value=p;changed();}});
+}
+function quick(){
+  const up={quality:"Calidad",balanced:"Equilibrado",performance:"Rendimiento",ultraperformance:"Ultra rend.",dlaa:"DLAA",off:"Sin DLSS"}[cfg.Upscaler];
+  quickEl.innerHTML=[["Consola",cfg.Console==="series-x"?"Series X":"Series S"],["DLSS",up],["FG",cfg.FrameGen==="off"?"Off":cfg.FrameGen],["AF",cfg.Af==="off"?"Off":cfg.Af+"x"],["Mods",cfg.ModsEnabled&&cfg.ViperExe?"On":"Off"]]
+    .map(([a,b])=>`<span class="chip">${a} <b>${b}</b></span>`).join("");
+}
+const quickEl=document.getElementById("quick");
+
+// ---- Componentes ----
+document.getElementById("saveExp").onclick=()=>call("save_export",{config:cfg}).then(t=>toast(t,"ok")).catch(x=>x!=="Cancelado"&&toast(x,"err"));
+document.getElementById("saveDl").onclick=e=>{const b=e.target;b.disabled=true;b.textContent="Bajando…";call("save_download",{config:cfg}).then(t=>toast(t,"ok")).catch(x=>toast(x,"err")).finally(()=>{b.disabled=false;b.textContent="Bajar";});};
+document.getElementById("saveImp").onclick=()=>call("save_import",{config:cfg}).then(t=>toast(t,"ok")).catch(x=>x!=="Cancelado"&&toast(x,"err"));
+document.getElementById("depsBtn").onclick=async e=>{
+  const b=e.target;b.disabled=true;window.__deps=t=>{b.textContent=t;};
+  try{toast(await call("deps_install"),"ok");const r=await call("init");cfg=r.config;bind();}catch(x){toast(x,"err");}
+  b.disabled=false;b.textContent="Instalar componentes";
+};
+
+// ---- Reportes ----
+let repData=null;
+function showReport(r,h){repData=r;repH.textContent=h;repBody.textContent=r.title+"\n\n"+r.body;rep.classList.add("on");}
+repNo.onclick=()=>{rep.classList.remove("on");call("report_skip",{config:cfg});};
+repYes.onclick=async()=>{rep.classList.remove("on");try{toast(await call("report_send",{config:cfg,title:repData.title,body:repData.body}),"ok");}catch(e){toast(e,"err");}};
+document.getElementById("sendReport")&&(sendReport.onclick=async()=>showReport(await call("report",{config:cfg}),"Reporte anónimo"));
+
+// ---- Jugar ----
+document.getElementById("play").onclick=async()=>{
+  const b=document.getElementById("play");b.classList.add("busy");b.querySelector("span").textContent="INICIANDO…";
+  try{
+    if(await call("precache_needed",{config:cfg})){
+      pre.classList.add("on");
+      window.__precache=(st,p)=>{preStage.textContent=st;prePct.textContent=p+"%";preBar.style.width=p+"%";};
+      try{toast(await call("precache",{config:cfg}),"ok");}finally{pre.classList.remove("on");}
+    }
+    toast(await call("launch",{config:cfg}),"ok");fpsHist.length=0;}catch(e){toast(e,"err");}
+  setTimeout(()=>{b.classList.remove("busy");b.querySelector("span").textContent="JUGAR";},2500);
+};
+document.getElementById("autoCfg").onclick=async()=>{
+  try{const r=await call("auto_config");Object.assign(cfg,r.set);bind();changed();toast("Configurado: "+r.why,"ok");}catch(x){toast(x,"err");}
+};
+document.getElementById("save").onclick=()=>call("save",{config:cfg}).then(()=>toast("Configuración guardada","ok"));
+document.getElementById("showEnv").onclick=async()=>{const e=await call("env",{config:cfg});envOut.textContent=Object.entries(e).map(([k,v])=>k+"="+v).join("\n");};
+
+// ---- Mods ----
+call("ips").then(l=>{myIps.textContent=l.join("  ·  ")||"sin red";});
+document.getElementById("copyIp").onclick=()=>{navigator.clipboard.writeText(myIps.textContent.split("  ·  ")[0]);toast("IP copiada","ok");};
+async function loadMods(){
+  const box=document.getElementById("modList");box.innerHTML='<div class="empty">Cargando…</div>';
+  let r;try{r=await call("mods",{config:cfg});}catch(e){box.innerHTML=`<div class="empty">${e}</div>`;return;}
+  if(r.note)toast(r.note);
+  if(!r.mods.length){box.innerHTML='<div class="empty">Todavía no hay mods publicados. El primero va a ser el multijugador.</div>';return;}
+  box.innerHTML="";
+  r.mods.forEach(m=>{
+    const c=document.createElement("div");c.className="card mod";
+    const inst=m.installed,upd=inst&&inst!==m.version;
+    c.innerHTML=`<div class="cover">${m.icon||"🧩"}</div><h3></h3><div class="meta"></div><p></p>
+      <div class="acts"><button class="btn pri">${inst?(upd?"Actualizar":"Reinstalar"):"Instalar"}</button>${inst?'<button class="btn danger">Quitar</button>':""}
+      <span style="flex:1"></span>${inst?`<span class="badge ${upd?"up":""}">${upd?"v"+inst+" → v"+m.version:"Instalado"}</span>`:""}</div>`;
+    c.querySelector("h3").textContent=m.name;c.querySelector(".meta").textContent=`v${m.version} · ${m.author}${m.requires?" · requiere "+m.requires:""}`;c.querySelector("p").textContent=m.description;
+    c.querySelector(".btn.pri").onclick=async e=>{e.target.textContent="Instalando…";try{toast(await call("install",{config:cfg,mod:m}),"ok");if(m.kind==="viper"){const r=await call("init");cfg=r.config;bind();}}catch(x){toast(x,"err");}loadMods();};
+    const rm=c.querySelector(".btn.danger");if(rm)rm.onclick=async()=>{try{toast(await call("remove",{config:cfg,mod:m}),"ok");}catch(x){toast(x,"err");}loadMods();};
+    box.appendChild(c);
+  });
+}
+document.getElementById("refresh").onclick=loadMods;
+
+// ---- Telemetria en vivo ----
+const fpsHist=[];
+function drawSpark(){const c=document.getElementById("spark"),x=c.getContext("2d");c.width=c.clientWidth*2;c.height=c.clientHeight*2;x.clearRect(0,0,c.width,c.height);
+  if(fpsHist.length<2)return;const max=Math.max(30,...fpsHist)*1.15,w=c.width/(60-1);
+  const g=x.createLinearGradient(0,0,c.width,0);g.addColorStop(0,"#ff2d95");g.addColorStop(.6,"#8b5cf6");g.addColorStop(1,"#22d3ee");
+  x.beginPath();fpsHist.forEach((v,i)=>{const px=i*w,py=c.height-(v/max)*c.height;i?x.lineTo(px,py):x.moveTo(px,py)});
+  x.strokeStyle=g;x.lineWidth=4;x.shadowColor="#ff2d95";x.shadowBlur=16;x.stroke();
+  x.lineTo((fpsHist.length-1)*w,c.height);x.lineTo(0,c.height);x.closePath();const f=x.createLinearGradient(0,0,0,c.height);f.addColorStop(0,"rgba(255,45,149,.35)");f.addColorStop(1,"rgba(255,45,149,0)");x.fillStyle=f;x.shadowBlur=0;x.fill();}
+let wasRunning=false;
+async function tick(){
+  try{const r=await call("telemetry",{config:cfg});
+    // El juego se cerró con el launcher abierto: si fue un crash, ofrecer el reporte ahí mismo.
+    if(wasRunning&&!r.running)call("report",{config:cfg}).then(p=>{if(p.crashes>0||p.fatal)showReport(p,"El juego se cerró con un error");});
+    wasRunning=r.running;
+    dot.classList.toggle("live",r.running);state.textContent=r.running?"Juego en marcha":"Listo para jugar";
+    const t=r.t;if(r.running&&t&&t.fps){sFps.textContent=(+t.fps).toFixed(1);sMs.innerHTML=(+t.ms).toFixed(1)+"<i>ms</i>";sDraws.textContent=(+t.draws).toLocaleString("es-AR");
+      if(t.draws>1000){fpsHist.push(+t.fps);if(fpsHist.length>60)fpsHist.shift();sAvg.textContent=(fpsHist.reduce((a,b)=>a+b,0)/fpsHist.length).toFixed(1);}drawSpark();}
+  }catch(e){}
+  setTimeout(tick,1000);
+}
+
+// ---- Chispas flotando ----
+(function(){const c=document.getElementById("sparks"),x=c.getContext("2d");let P=[];
+  function rs(){c.width=innerWidth;c.height=innerHeight;}addEventListener("resize",rs);rs();
+  for(let i=0;i<70;i++)P.push({x:Math.random()*c.width,y:Math.random()*c.height,r:Math.random()*1.8+.3,v:Math.random()*.35+.08,h:Math.random()<.5?330:190,a:Math.random()});
+  (function f(){x.clearRect(0,0,c.width,c.height);for(const p of P){p.y-=p.v;p.a+=.01;if(p.y<-5){p.y=c.height+5;p.x=Math.random()*c.width;}
+    x.beginPath();x.arc(p.x,p.y,p.r,0,7);x.fillStyle=`hsla(${p.h},95%,65%,${.35+.35*Math.sin(p.a)})`;x.shadowColor=`hsl(${p.h},95%,60%)`;x.shadowBlur=8;x.fill();}requestAnimationFrame(f);})();})();
+
+// ---- Arranque ----
+document.getElementById("langBtn").onclick=()=>{const l=LANG==="en"?"es":"en";cfg.Lang=l;setLang(l);call("save",{config:cfg}).catch(()=>{});};
+call("init").then(r=>{cfg=r.config;setLang(cfg.Lang||((navigator.language||"es").toLowerCase().startsWith("es")?"es":"en"));hw=r.hw;ver.textContent="v"+r.version;hwcpu.textContent=hw.cpu;hwgpu.textContent=hw.gpu;hwram.textContent=hw.ram+" GB";bind();quick();tick();
+  if(!cfg.GameExe||!cfg.Runtime){toast("Elegí el juego y el runtime en Rutas para empezar.");}
+  call("precache_needed",{config:cfg}).then(n=>{if(n)toast("Primera vez con esta versión: al darle JUGAR se precargan los shaders y pipelines (unos minutos, una sola vez) para que el juego no se trabe.");});
+  call("report",{config:cfg}).then(r=>{if(r.crashes>0)showReport(r,"El juego se cerró con un error");});
+  call("deps_missing").then(m=>{if(m.length){toast("Instalando "+m.join(" y ")+"…");document.getElementById("depsBtn").click();}});
+  call("verify",{config:cfg}).then(v=>{
+    if(v.launcher_ok&&v.victory_ok){toast("Archivos al día con GitHub ("+v.release+")","ok");return;}
+    const what=[!v.launcher_ok&&"launcher (hay v"+v.launcher_remote+")",!v.victory_ok&&"victory.exe"].filter(Boolean).join(" y ");
+    if(!v.launcher_ok){toast("Hay una versión nueva ("+v.release+"): actualizando…");call("self_update",{release:v.release}).then(t=>toast(t,"ok")).catch(e=>toast("No se pudo actualizar: "+e,"err"));return;}
+    toast("Desactualizado: "+what+". Bajá la "+v.release+" de GitHub.","err");
+  }).catch(e=>toast("No pude verificar con GitHub: "+e));});
+</script>
+</body>
+</html>

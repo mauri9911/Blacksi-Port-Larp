@@ -1,0 +1,25 @@
+[package]
+name = "blacksi-launcher"
+version = "3.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+# Fuera del workspace del port: compila solo.
+[workspace]
+
+[dependencies]
+wry = "0.58"
+tao = "0.38"
+rfd = "0.18"
+ureq = "3"
+sha2 = "0.11"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

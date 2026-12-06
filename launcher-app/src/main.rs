@@ -298,6 +298,18 @@ fn launch(c: &Value, hw: &Value) -> Result<String, String> {
         cmd.env("LARP_APU_ASYNC", "1");
         cmd.env("LARP_KEEP_DRAWN_PIPELINES", "1");
         cmd.env("LARP_TEXTURE_AT_CACHE", "1");
+        let mp_bridge = larp_root.join("blacksi-mp-server.exe");
+        if mp_bridge.exists() {
+            let vps = s(c, "MpServer");
+            let target = if vps.is_empty() { "172.96.172.129:27960" } else { vps.as_str() };
+            let _ = Command::new(&mp_bridge)
+                .args(["--connect", target])
+                .creation_flags(NO_WINDOW)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+        }
         if hw["gpu"].as_str().unwrap_or("").to_ascii_lowercase().contains("nvidia") {
             cmd.env("LARP_MFG_UNLOCKER", "1");
         }
@@ -458,6 +470,18 @@ fn precache(c: &Value, hw: &Value, show: &dyn Fn(&str, u32)) -> Result<String, S
         cmd.env("LARP_APU_ASYNC", "1");
         cmd.env("LARP_KEEP_DRAWN_PIPELINES", "1");
         cmd.env("LARP_TEXTURE_AT_CACHE", "1");
+        let mp_bridge = larp_root.join("blacksi-mp-server.exe");
+        if mp_bridge.exists() {
+            let vps = s(c, "MpServer");
+            let target = if vps.is_empty() { "172.96.172.129:27960" } else { vps.as_str() };
+            let _ = Command::new(&mp_bridge)
+                .args(["--connect", target])
+                .creation_flags(NO_WINDOW)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+        }
         if hw["gpu"].as_str().unwrap_or("").to_ascii_lowercase().contains("nvidia") {
             cmd.env("LARP_MFG_UNLOCKER", "1");
         }

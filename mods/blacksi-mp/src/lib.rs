@@ -671,7 +671,9 @@ fn chat_hud(g: &Game, st: &State, movie: &mut Option<viper::Movie>) {
     if show {
         let mut text = String::new();
         if st.ping_ms > 0 {
-            let _ = write!(text, "Blacksi MP · Ping: {} ms", st.ping_ms);
+            let _ = write!(text, "Blacksi MP · {}ms  |  F5: Menu  F4: Emotes  T: Chat  Shift+F6: TP", st.ping_ms);
+        } else {
+            text.push_str("Blacksi MP  |  F5: Menu  F4: Emotes  T: Chat  Shift+F6: TP");
         }
         if has_chat {
             if !text.is_empty() {

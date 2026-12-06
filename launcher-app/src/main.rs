@@ -293,6 +293,10 @@ fn launch(c: &Value, hw: &Value) -> Result<String, String> {
         cmd.env("LARP_FRAME_RATE", if b(c, "Uncapped") { "60" } else { "30" });
         cmd.env("LARP_DISPLAY_MODE", if b(c, "Fullscreen") { "borderless" } else { "windowed" });
         cmd.env("LARP_NO_MODS", if b(c, "ModsEnabled") { "0" } else { "1" });
+        cmd.env("LARP_AUDIO_LOCK", "1");
+        if hw["threads"].as_u64().unwrap_or(8) >= 12 {
+            cmd.env("LARP_PIPELINE_WORKERS", "10");
+        }
         if b(c, "AutoEnter") {
             let script = larp_root.join("auto_enter.txt");
             if !script.exists() {
@@ -442,6 +446,10 @@ fn precache(c: &Value, hw: &Value, show: &dyn Fn(&str, u32)) -> Result<String, S
         cmd.env("LARP_FRAME_RATE", if b(c, "Uncapped") { "60" } else { "30" });
         cmd.env("LARP_DISPLAY_MODE", if b(c, "Fullscreen") { "borderless" } else { "windowed" });
         cmd.env("LARP_NO_MODS", if b(c, "ModsEnabled") { "0" } else { "1" });
+        cmd.env("LARP_AUDIO_LOCK", "1");
+        if hw["threads"].as_u64().unwrap_or(8) >= 12 {
+            cmd.env("LARP_PIPELINE_WORKERS", "10");
+        }
         if b(c, "AutoEnter") {
             let script = larp_root.join("auto_enter.txt");
             if !script.exists() {

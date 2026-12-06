@@ -23,7 +23,14 @@ pub fn run(
     let cfg = larp_core::Config::load()?;
     let original = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
     let prepared = larp_loader::prepare(&original)?;
-    let hash = prepared.original_hash.to_hex();
+    let hash = if exe.extension().is_some_and(|e| e.eq_ignore_ascii_case("viper")) {
+        let base = exe.with_extension("");
+        std::fs::read(&base)
+            .map(|b| blake3::hash(&b).to_hex())
+            .unwrap_or_else(|_| prepared.original_hash.to_hex())
+    } else {
+        prepared.original_hash.to_hex()
+    };
     let build = larp_game::identify(&hash);
     match build {
         Some(build) => println!("build          {} ({hash})", build.label),

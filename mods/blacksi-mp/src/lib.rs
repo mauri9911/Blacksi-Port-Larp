@@ -221,11 +221,45 @@ fn register(m: &mut Mod) {
     m.on_start(move |g| {
         let s = s.clone();
         g.every(TICK_MS, move |g| {
-            let mut st = s.borrow_mut();
+            let mut st_guard = s.borrow_mut();
+            let st = &mut *st_guard;
+            if st.udp.is_none() {
+                st.udp = Udp::open();
+            }
             if st.on {
                 // Un error de un tick (modelo cargando, algo que se fue) no corta el multijugador.
-                if let Err(e) = tick(g, &mut st) {
+                if let Err(e) = tick(g, st) {
                     viper::log!("blacksi-mp: {e:?}");
+                }
+            } else if let Some(udp) = st.udp.as_ref() {
+                let now = g.now_ms();
+                if now.saturating_sub(st.last_ping_sent) >= 2_000 {
+                    st.last_ping_sent = now;
+                    udp.send(BRIDGE_PORT, b"STATUS\n");
+                    let mut pmsg = String::new();
+                    let _ = writeln!(pmsg, "PING {now}");
+                    udp.send(BRIDGE_PORT, pmsg.as_bytes());
+                }
+                let mut buf = [0u8; 2048];
+                while let Some(n) = udp.recv(&mut buf) {
+                    let data = &buf[..n];
+                    if data.starts_with(b"STATUS ") {
+                        if let Ok(sv) = core::str::from_utf8(&data[7..]) {
+                            let mut it = sv.splitn(2, ' ');
+                            if let Some(cnt) = it.next().and_then(|v| v.trim().parse::<u32>().ok()) {
+                                st.vps_online = true;
+                                st.vps_players = cnt;
+                                st.vps_names = it.next().unwrap_or("").trim().split(',').map(|x| x.trim()).filter(|x| !x.is_empty()).map(String::from).collect();
+                            }
+                        }
+                    } else if data.starts_with(b"PONG ") {
+                        if let Ok(sv) = core::str::from_utf8(&data[5..]) {
+                            if let Ok(ts) = sv.trim().parse::<u64>() {
+                                st.ping_ms = now.saturating_sub(ts).min(9999) as u32;
+                                st.vps_online = true;
+                            }
+                        }
+                    }
                 }
             }
             Ok(Flow::Continue)
@@ -245,14 +279,8 @@ fn register(m: &mut Mod) {
     // Shift+F5: a qué distancia y para qué lado está el otro.
     let s = st.clone();
     m.action("mp_where", Chord::new(Key::F5).shift(), move |g| where_is(g, &s.borrow()));
-    // F5: el menú del multijugador (conectarse, lobby/personaje, entrar al mapa).
-    let s_emote = st.clone();
-    let s_tab = st.clone();
-    m.menu(Key::F5, MpMenu { st, lobby_before: None, lobby_items: Vec::new(), lobby_cam: None, spawn_idx: 0, hour_idx: 1 });
-    // F4: menú rápido de emotes / acciones del personaje + tirar/recoger objetos.
-    m.menu(Key::F4, EmoteMenu { st: s_emote });
-    // F8: Scoreboard tipo TAB (jugadores online + ping).
-    m.menu(Key::F8, ScoreboardMenu { st: s_tab });
+    // F5: menú principal de Blacksi MP (Servidores, Lobby, Emotes/Drop, Jugadores, Carrera).
+    m.menu(Key::F5, MpMenu { st, lobby_before: None, lobby_items: Vec::new(), lobby_cam: None, spawn_idx: 1, hour_idx: 1 });
 }
 
 const TAB_PAGE: u32 = 11;
@@ -522,26 +550,22 @@ impl MpMenu {
         self.stop_lobby_cam(g);
         let me = g.player()?;
         let _ = me.clear_tasks();
-        let _ = me.set_health(200);
-        let _ = me.give_armour(10);
-        let _ = me.give_item(viper::Item::from_hash(viper::Weapon::from_name("ITEM_CASH").hash()), 9_999_999);
-        for w in g.weapons() {
-            let _ = g.give_weapon(&me, w.weapon, 9999);
-        }
         let st = self.st.borrow();
+        // Teletransportar PRIMERO fuera de la casa para que el safehouse no quite las armas
         if let Some(pos) = SPAWN_ZONES[self.spawn_idx].1 {
             me.teleport(pos)?;
-            g.notify("Spawneaste en la zona elegida con todas las armas, armadura y $9,999,999.")
         } else if let Some((pos, heading)) = st.saved_spawn {
             me.teleport(pos)?;
             let _ = me.set_heading(heading);
-            g.notify("Posicion restaurada desde SQLite del VPS + starter pack listo.")
         } else if st.peer_at.is_some() {
-            let _ = g.notify("Starter pack MP listo: todas las armas, armadura y $9,999,999.");
-            goto(g, &st)
-        } else {
-            g.notify("Listo en el mapa con todas las armas, armadura y $9,999,999.")
+            let _ = goto(g, &st);
         }
+        let _ = me.set_health(200);
+        let _ = me.give_armour(10);
+        for w in g.weapons() {
+            let _ = g.give_weapon(&me, w.weapon, 9999);
+        }
+        g.notify("Listo en el mundo MP con todas las armas y 10 armaduras.")
     }
 }
 
@@ -567,6 +591,8 @@ impl viper::MenuHandler for MpMenu {
                 viper::Row::action("Subirme a su auto / bajarme").description("Atajo opcional (F6) además de la F nativa."),
                 viper::Row::action("Mandar mensaje").description("Atajo rápido: T."),
                 viper::Row::action("Actividad: Iniciar Carrera (Vice Beach)").description("Lanza una carrera sincronizada para todos los jugadores del servidor."),
+                viper::Row::action("Acciones / Emotes y Soltar Arma").description("Poses, guardar arma, +1 armadura, soltar/recoger armas del piso."),
+                viper::Row::action("Jugadores Online (Scoreboard)").description("Lista de jugadores conectados al VPS y ping en vivo."),
             ],
         ))
     }
@@ -712,6 +738,24 @@ impl viper::MenuHandler for MpMenu {
                 push_chat(&mut st, g.now_ms(), "Carrera", "Carrera iniciada hacia Vice Beach!");
                 Ok(())
             }
+            Event::Selected { page: MP_MAIN, row: 9 } => {
+                let mut em = EmoteMenu { st: self.st.clone() };
+                if let Ok(page) = em.open(g) {
+                    menu.push(page);
+                }
+                Ok(())
+            }
+            Event::Selected { page: MP_MAIN, row: 10 } => {
+                let mut sb = ScoreboardMenu { st: self.st.clone() };
+                if let Ok(page) = sb.open(g) {
+                    menu.push(page);
+                }
+                Ok(())
+            }
+            Event::Selected { page: EMOTE_PAGE, .. } => {
+                let mut em = EmoteMenu { st: self.st.clone() };
+                em.event(g, menu, event)
+            }
             Event::Closed => {
                 self.stop_lobby_cam(g);
                 if let Ok(me) = g.player() {
@@ -805,9 +849,9 @@ fn chat_hud(g: &Game, st: &State, movie: &mut Option<viper::Movie>) {
     if show {
         let mut text = String::new();
         if st.ping_ms > 0 {
-            let _ = write!(text, "Blacksi MP · {}ms | F5:Menu F4:Emotes F8:Jugadores T:Chat", st.ping_ms);
+            let _ = write!(text, "Blacksi MP · {}ms | F5:Menu/Emotes/Jugadores  T:Chat  Shift+F6:TP", st.ping_ms);
         } else {
-            text.push_str("Blacksi MP | F5:Menu F4:Emotes F8:Jugadores T:Chat");
+            text.push_str("Blacksi MP | F5:Menu/Emotes/Jugadores  T:Chat  Shift+F6:TP");
         }
         if has_chat {
             if !text.is_empty() {
@@ -854,10 +898,11 @@ fn ride(g: &Game, st: &State) -> Result<()> {
 fn chat(g: &Game, s: Rc<RefCell<State>>) -> Result<()> {
     g.ask_text("Mensaje para el otro jugador", "", move |g2, text| {
         if let Some(t) = text.map(|t| t.trim().chars().filter(|c| !c.is_control()).take(100).collect::<String>()).filter(|t| !t.is_empty()) {
-            let mut st = s.borrow_mut();
+            let mut st_guard = s.borrow_mut();
+            let st = &mut *st_guard;
             let n = st.my_chat.as_ref().map_or(1, |(n, _)| n + 1);
             let me_name = if st.my_name.is_empty() { String::from("Yo") } else { st.my_name.clone() };
-            push_chat(&mut st, g2.now_ms(), &me_name, &t);
+            push_chat(st, g2.now_ms(), &me_name, &t);
             st.my_chat = Some((n, t));
         }
         Ok(())

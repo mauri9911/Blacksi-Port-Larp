@@ -1,14 +1,17 @@
-# Blacksi Port - Larp (v3.1.0)
+# Blacksi Port - Larp (v3.2.0)
 
-Fork de [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp) optimizado por **Blacksi Port** con launcher propio (`blacksi-launcher.exe`), perfil de compilación `dist` (`LTO fat`, `codegen-units = 1`, `znver4`), soporte nativo de `mods\` (`.dll` / `.asi`), y perfil automático de shader heap NVIDIA (`2048 MiB`).
+Fork de [gamingwithhomie/larp](https://github.com/gamingwithhomie/larp) optimizado por **Blacksi Port** con launcher propio (`blacksi-launcher.exe`), perfil de compilación `dist` (`LTO fat`, `codegen-units = 1`, `znver4`), soporte nativo de `mods\` (`.dll` / `.asi`), `auto_enter.txt` (`LARP_INPUT_SCRIPT`) y perfil automático de shader heap NVIDIA (`2048 MiB`).
 
 **Este repositorio no contiene archivos, binarios ni assets del juego.** Necesitás tu propia copia legal.
 
-### Qué incluye Blacksi Port - Larp v3.1.0
-- **`blacksi-launcher.exe` (v3.1.0):** launcher WebView2 adaptado a `larp.exe` con selector **Series X / Series S**, toggle de **`mods\`**, **`LARP_LEAVE_OUT`** (`NoDecalDefrag`, `NoHeatHaze`, `NoMotionBlur`), modo **Borderless/Ventana** y `SkipIntro`.
-- **Arquitectura Larp zero-copy + DXR:** `copies: 0.0 ms (0 MB/frame)`, Ray Tracing por hardware (`DXR Tier 1.1+`), recursos tiled D3D12 y liberación de PSOs a disco (**~4.3–5.2 GB de RAM**).
-- **Compilación `dist` (`LTO fat` + `znver4`):** binario optimizado con branding `Blacksi Port - Larp` en el título de ventana.
-- **Fix `0x887A0005` en NVIDIA con RT:** incluye `Subir_ShaderHeap_2GB_Admin.cmd` (`larp.exe nv-profile --mb 2048`).
+### Novedades de v3.2.0
+- **Merge completo de `gamingwithhomie/larp` (`d7f8ad6`, 44 commits):**
+  - Barreras RT UAV dirigidas, sweep asíncrono cada 5s sin frenar la GPU y `SetDescriptorHeaps` en stack (**`preparing` bajó de `6.13 ms` → `4.70 ms` (-23%)** y pico nativo subió de `30.6` → **`43.9 FPS`**).
+  - Nuevo **preset reversible de rendimiento gráfico en F10** (`cacf428`).
+  - Audio XMA desacoplado del mixer + `LARP_AUDIO_LOCK`.
+  - Fix del pacer de **DLSS Frame Generation** cuando la GPU está al 95–99%.
+  - Eliminación de leaks en placed views y `draw::Built`.
+- **`blacksi-launcher.exe` (v3.2.0):** selector Series X / Series S, `mods\` (con `blacksi_bench.dll`), `auto_enter.txt` (`LARP_INPUT_SCRIPT`), `LARP_LEAVE_OUT` y modo Borderless/Ventana.
 
 ### Rendimiento medido (Ryzen 5 7500X3D + RTX 5060 Ti 16 GB + 24 GB DDR5)
 | Escenario | FPS Nativos | Con DLSS FG 3x | RAM | VRAM | Ray Tracing |

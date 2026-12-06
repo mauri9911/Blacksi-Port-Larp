@@ -207,6 +207,9 @@ fn register(m: &mut Mod) {
         let (s, movie, chat_mv) = (s.clone(), movie.clone(), chat_mv.clone());
         g.every(0, move |g| {
             let st_ref = s.borrow();
+            if st_ref.on {
+                viper::controls::disable(g, viper::controls::Control::named("INPUT_CHARACTER_WHEEL"));
+            }
             name_tag(g, &st_ref, &mut movie.borrow_mut());
             chat_hud(g, &st_ref, &mut chat_mv.borrow_mut());
             Ok(Flow::Continue)

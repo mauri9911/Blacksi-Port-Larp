@@ -731,6 +731,7 @@ impl viper::MenuHandler for MpMenu {
                 self.do_spawn(g)
             }
             Event::Selected { page: MP_LOBBY, row: 1 } => {
+                menu.close();
                 let s = self.st.clone();
                 g.ask_text("Tu nombre en el servidor", "", move |g2, text| {
                     if let Some(n) = text.map(|t| t.trim().chars().filter(|c| !c.is_control()).take(24).collect::<String>()).filter(|t| !t.is_empty()) {
@@ -741,6 +742,7 @@ impl viper::MenuHandler for MpMenu {
                 })
             }
             Event::Selected { page: MP_LOBBY, row: 2 } => {
+                menu.close();
                 let s = self.st.clone();
                 g.ask_text("PIN de tu cuenta (4-8 digitos)", "", move |g2, text| {
                     if let Some(pin) = text.map(|t| t.trim().chars().filter(|c| c.is_ascii_alphanumeric()).take(12).collect::<String>()).filter(|t| t.len() >= 4) {

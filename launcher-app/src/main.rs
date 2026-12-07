@@ -16,8 +16,8 @@ const NO_WINDOW: u32 = 0x0800_0000;
 /// Qué versión está publicada en GitHub: launcher, victory.exe (sha256) y la release.
 const MANIFEST: &str = "https://raw.githubusercontent.com/mauri9911/Blacksi-Port-Larp/main/release/manifest.json";
 const SAVE_URL: &str = "https://github.com/mauri9911/Blacksi-Port/releases/download/save-prologo/partida-gtavi.zip";
-const MOD_INDEX: &str = "https://raw.githubusercontent.com/mauri9911/Blacksi-Port-Larp/main/mods/index.json";
-const MOD_URL_PREFIX: &str = "https://github.com/mauri9911/Blacksi-Port-Larp/";
+const MOD_INDEX: &str = "http://172.96.172.129:27961/mods/index.json";
+const MOD_URL_PREFIX: &str = "http://172.96.172.129:27961/";
 
 enum UserEvent {
     Reply(String),

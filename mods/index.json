@@ -3,7 +3,7 @@
     {
       "id": "blacksi_mp",
       "name": "Blacksi MP Beta",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "author": "Blacksi",
       "description": "Multijugador Online/LAN 30 Hz + VPS Dedicado + Lobby + Chat SA-MP + Emotes.",
       "file": "blacksi_mp.dll",

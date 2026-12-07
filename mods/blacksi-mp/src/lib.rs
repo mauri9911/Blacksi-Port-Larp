@@ -40,7 +40,7 @@ use viper::{BlipType, Chord, Flow, Game, Gait, Key, Mod, Model, RelationshipGrou
 
 const TICK_MS: u64 = 33;
 /// Donde escucha el puente del launcher (en la propia PC).
-const BRIDGE_PORT: u16 = 27961;
+const BRIDGE_PORT: u16 = 27960;
 /// Sin datos del otro por este tiempo: el fantasma (y los títeres) se van.
 const STALE_MS: u64 = 5_000;
 /// Más lejos que esto: teletransporte en vez de caminar.

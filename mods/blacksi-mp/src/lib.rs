@@ -280,7 +280,14 @@ fn register(m: &mut Mod) {
     let s = st.clone();
     m.action("mp_where", Chord::new(Key::F5).shift(), move |g| where_is(g, &s.borrow()));
     // F5: menú principal de Blacksi MP (Servidores, Lobby, Emotes/Drop, Jugadores, Carrera).
-    m.menu(Key::F5, MpMenu { st, lobby_before: None, lobby_items: Vec::new(), lobby_cam: None, spawn_idx: 1, hour_idx: 1 });
+    m.menu(Key::F5, MpMenu { st, lobby_before: None, lobby_items: Vec::new(), lobby_cam: None, spawn_idx: 0, hour_idx: 1, wardrobe_items: Vec::new(), compat_model: 0, compat_catalog: Vec::new() });
+    // X: cancelar cualquier emote/acción al instante para nunca perder el control.
+    m.action("mp_cancel_emote", Key::X, |g| {
+        if let Ok(me) = g.player() {
+            let _ = me.clear_tasks();
+        }
+        Ok(())
+    });
 }
 
 const TAB_PAGE: u32 = 11;
@@ -359,7 +366,7 @@ impl viper::MenuHandler for EmoteMenu {
             Event::Selected { page: EMOTE_PAGE, row: 1 } => {
                 menu.close();
                 let _ = g.player()?.wander();
-                Ok(())
+                g.notify("Caminando relajado · Pulsá X para cancelar y volver a controlar")
             }
             Event::Selected { page: EMOTE_PAGE, row: 2 } => {
                 menu.close();
@@ -429,6 +436,8 @@ impl viper::MenuHandler for EmoteMenu {
 const MP_MAIN: u32 = 1;
 const MP_LOBBY: u32 = 2;
 const MP_SERVERS: u32 = 3;
+const MP_WARDROBE: u32 = 4;
+const MP_WARDROBE_CAT: u32 = 5;
 const ROW_SERVERS: usize = 0;
 const ROW_CONNECT: usize = 1;
 const ROW_LOBBY: usize = 2;
@@ -445,6 +454,7 @@ const SERVERS: &[(&str, &str)] = &[
 ];
 
 const SPAWN_ZONES: &[(&str, Option<Vec3>)] = &[
+    ("Spawn Principal MP", Some(Vec3 { x: 461.1, y: -1432.8, z: 4.5 })),
     ("Al lado del otro jugador", None),
     ("Motel / Zona Inicial", Some(Vec3 { x: 181.0, y: -1290.0, z: 29.5 })),
     ("Playa / Vice Beach", Some(Vec3 { x: 1650.0, y: -1850.0, z: 12.0 })),
@@ -465,17 +475,19 @@ struct MpMenu {
     lobby_cam: Option<viper::Camera>,
     spawn_idx: usize,
     hour_idx: usize,
+    wardrobe_items: Vec<(u32, String)>,
+    compat_model: u64,
+    compat_catalog: Vec<(u32, String)>,
 }
 
 impl MpMenu {
     fn start_lobby_cam(&mut self, g: &Game<'_>, me: &viper::Ped<'_>) {
         self.stop_lobby_cam(g);
         if let (Ok(p), Ok(h)) = (me.position(), me.heading()) {
-            let rad = h.to_radians();
-            // 2.2 m al frente del personaje (en RAGE heading 0 mira hacia +Y, -sin(h), cos(h))
+            // `me.heading()` ya viene en radianes; forward en RAGE es (-sin(h), cos(h)).
             let cam_pos = Vec3 {
-                x: p.x - libm::sinf(rad) * 2.2,
-                y: p.y + libm::cosf(rad) * 2.2,
+                x: p.x - libm::sinf(h) * 2.2,
+                y: p.y + libm::cosf(h) * 2.2,
                 z: p.z + 0.35,
             };
             let look_target = Vec3 { x: p.x, y: p.y, z: p.z + 0.25 };
@@ -531,19 +543,89 @@ impl MpMenu {
             let st = self.st.borrow();
             if st.my_name.is_empty() { String::from("Jugador") } else { st.my_name.clone() }
         };
-        let mut rows = Vec::with_capacity(self.lobby_items.len() + 6);
+        let mut rows = Vec::with_capacity(8);
         rows.push(viper::Row::action(">>> ENTRAR AL MUNDO (SPAWN MP) <<<").detail(SPAWN_ZONES[self.spawn_idx].0).description("Confirma tu personaje y entrá al mundo compartido."));
         rows.push(viper::Row::action("Nombre del Personaje").detail(cur_name).description("Escribí tu nombre visible sobre la cabeza y en el chat."));
         rows.push(viper::Row::action("PIN de Cuenta (Registro/Login)").detail("Proteger cuenta").description("Ingresá un PIN (4-8 dígitos) para registrar o verificar tu cuenta en el VPS."));
         rows.push(viper::Row::action("Zona de Spawn").detail(SPAWN_ZONES[self.spawn_idx].0).description("Pulsá para rotar entre spawn guardado/jugador o zonas del mapa."));
         rows.push(viper::Row::action("Hora del Mundo (Host)").detail(HOURS[self.hour_idx].0).description("Cambia la hora del servidor (se sincroniza con la otra PC)."));
-        rows.push(viper::Row::action("Restaurar ropa original").description("Vuelve a ponerte todo lo que tenías al abrir el Lobby."));
-        for (i, item) in self.lobby_items.iter().enumerate() {
-            let mut label = String::new();
-            let _ = write!(label, "Prenda #{} ({:#x})", i + 1, item.hash);
-            rows.push(viper::Row::action(label).description("Seleccioná para quitar esta prenda y actualizar tu outfit MP."));
-        }
+        rows.push(viper::Row::action("Personalizar Apariencia (Ropa / Accesorios)").detail("Catálogo completo").description("Remeras, buzos, pantalones, calzado, gorras, anteojos, pelo y copiar NPC."));
+        rows.push(viper::Row::action("Restaurar personaje y ropa original").description("Vuelve a tu personaje y ropa original."));
         Ok(viper::Page::new(MP_LOBBY, "Lobby - Creador de Personaje", rows))
+    }
+
+    fn wardrobe_page(&self) -> viper::Page {
+        viper::Page::new(
+            MP_WARDROBE,
+            "Personalización de Personaje",
+            alloc::vec![
+                viper::Row::action("Remeras / Buzos / Camperas").description("Tops, remeras, hoodies, camperas y camisas del juego."),
+                viper::Row::action("Pantalones / Shorts").description("Jeans, pantalones, shorts y joggers."),
+                viper::Row::action("Calzado / Zapatillas").description("Zapatillas, botas y calzado."),
+                viper::Row::action("Accesorios (Gorras / Anteojos / Cadenas)").description("Gorras, anteojos, relojes, cadenas, máscaras y mochilas."),
+                viper::Row::action("Pelo / Barba / Cara").description("Peinados, barbas y rasgos faciales."),
+                viper::Row::action("Todo el Catálogo de Ropa (completo)").description("Lista completa de ítems de apariencia registrados en el juego."),
+                viper::Row::action("Cambiar Color / Variante de tu ropa").description("Rota la variante/color de las prendas que tenés puestas."),
+                viper::Row::action("Copiar ropa del NPC más cercano").description("Te ponés el outfit completo del peatón más cercano."),
+                viper::Row::action("Copiar personaje (modelo) del NPC cercano").description("Cambiás tu cuerpo/cara al modelo del peatón más cercano (a pie)."),
+                viper::Row::action("Restaurar personaje y ropa original").description("Vuelve a tu modelo y ropa original."),
+            ],
+        )
+    }
+
+    fn ensure_compat_catalog(&mut self, g: &Game<'_>) {
+        let Ok(me) = g.player() else { return };
+        let model_hash = me.model().map(|m| m.hash()).unwrap_or(0);
+        if model_hash != 0 && self.compat_model == model_hash && !self.compat_catalog.is_empty() {
+            return;
+        }
+        self.compat_catalog.clear();
+        self.compat_model = model_hash;
+        let Ok(probe) = viper::appearance::Outfit::of(g, &me) else { return };
+        for (hash, _ty, name) in g.catalog_items() {
+            if probe.add(g, viper::appearance::Item { hash, variant: 0 }).is_ok() {
+                let _ = probe.remove(g, hash);
+                self.compat_catalog.push((hash, name));
+            }
+        }
+        probe.release(g);
+    }
+
+    fn wardrobe_cat_page(&mut self, g: &Game<'_>, cat: usize) -> viper::Page {
+        self.ensure_compat_catalog(g);
+        let (title, keys): (&str, &[&str]) = match cat {
+            0 => ("Remeras / Buzos / Camperas", &["shirt", "tee", "hoodie", "jacket", "sweater", "top", "tank", "vest", "polo", "coat", "jersey", "remera", "camiseta", "buzo", "sudadera", "campera", "chaqueta", "camisa", "chaleco", "chomba", "musculosa"]),
+            1 => ("Pantalones / Shorts", &["pant", "jean", "short", "trouser", "cargo", "jogger", "skirt", "legging", "pantal", "vaquero", "bermuda", "falda", "calza"]),
+            2 => ("Calzado / Zapatillas", &["shoe", "boot", "sneaker", "sandal", "flip", "loafer", "heel", "zapat", "bota", "sandal", "ojota", "chancla", "mocas"]),
+            3 => ("Accesorios (Gorras / Anteojos)", &["hat", "cap", "beanie", "glass", "shades", "watch", "chain", "necklace", "earring", "mask", "bag", "backpack", "bracelet", "ring", "gorra", "sombrero", "gafas", "anteojo", "lente", "reloj", "cadena", "collar", "pulsera", "anillo", "mochila", "bolso", "máscara", "mascara"]),
+            4 => ("Pelo / Barba / Cara", &["hair", "beard", "mustache", "brow", "facial", "cut", "fade", "braid", "pelo", "cabello", "barba", "bigote", "perilla", "ceja", "corte"]),
+            _ => ("Todo el Catálogo Compatible", &[]),
+        };
+        self.wardrobe_items.clear();
+        for (hash, name) in &self.compat_catalog {
+            if keys.is_empty() {
+                self.wardrobe_items.push((*hash, name.clone()));
+            } else {
+                let low = name.to_lowercase();
+                if keys.iter().any(|k| low.contains(k)) {
+                    self.wardrobe_items.push((*hash, name.clone()));
+                }
+            }
+            if self.wardrobe_items.len() >= 150 {
+                break;
+            }
+        }
+        let rows: Vec<viper::Row> = if self.wardrobe_items.is_empty() {
+            alloc::vec![viper::Row::action("Sin prendas compatibles en esta categoría").description("Probá 'Todo el Catálogo de Ropa' o 'Copiar ropa del NPC cercano'.")]
+        } else {
+            self.wardrobe_items
+                .iter()
+                .map(|(_h, n)| {
+                    viper::Row::action(n.clone()).description("Compatible con tu personaje actual. Pulsá para ponértela.")
+                })
+                .collect()
+        };
+        viper::Page::new(MP_WARDROBE_CAT, title, rows)
     }
 
     fn do_spawn(&mut self, g: &Game<'_>) -> Result<()> {
@@ -593,6 +675,8 @@ impl viper::MenuHandler for MpMenu {
                 viper::Row::action("Actividad: Iniciar Carrera (Vice Beach)").description("Lanza una carrera sincronizada para todos los jugadores del servidor."),
                 viper::Row::action("Acciones / Emotes y Soltar Arma").description("Poses, guardar arma, +1 armadura, soltar/recoger armas del piso."),
                 viper::Row::action("Jugadores Online (Scoreboard)").description("Lista de jugadores conectados al VPS y ping en vivo."),
+                viper::Row::action("Guardar esta posición como Spawn MP").description("Fija tus coordenadas actuales (X, Y, Z) como spawn y las muestra en el chat."),
+                viper::Row::action("Personalizar Apariencia (Ropa / Accesorios)").description("Abrí el catálogo de ropa, accesorios, pelo y modelos en cualquier momento."),
             ],
         ))
     }
@@ -631,8 +715,11 @@ impl viper::MenuHandler for MpMenu {
                         let _ = me.clear_tasks();
                     }
                     let _ = g.big_message("Blacksi MP", "Volviendo al modo Historia...", 2.5);
+                    g.notify("Multijugador desconectado: mundo restaurado")
+                } else {
+                    drop(st);
+                    self.do_spawn(g)
                 }
-                g.notify(if on { "Blacksi MP Beta (v0.9.2) - Conectado al servidor" } else { "Multijugador desconectado: mundo restaurado" })
             }
             Event::Selected { page: MP_MAIN, row: ROW_LOBBY } => {
                 let page = self.lobby_page(g)?;
@@ -689,23 +776,95 @@ impl viper::MenuHandler for MpMenu {
                 g.notify(&msg)
             }
             Event::Selected { page: MP_LOBBY, row: 5 } => {
+                menu.push(self.wardrobe_page());
+                Ok(())
+            }
+            Event::Selected { page: MP_LOBBY, row: 6 } => {
+                let _ = g.restore_player_model();
                 if let Some(orig) = self.lobby_before {
                     let me = g.player()?;
                     let _ = orig.apply(g, &me, |_, _| Ok(()));
-                    g.notify("Ropa original restaurada.")?;
                 }
+                g.notify("Personaje y ropa original restaurados.")
+            }
+            Event::Selected { page: MP_WARDROBE, row } if row <= 5 => {
+                let page = self.wardrobe_cat_page(g, row);
+                menu.push(page);
                 Ok(())
             }
-            Event::Selected { page: MP_LOBBY, row } if row >= 6 => {
-                let idx = row - 6;
-                if let Some(item) = self.lobby_items.get(idx).copied() {
+            Event::Selected { page: MP_WARDROBE, row: 6 } => {
+                let me = g.player()?;
+                let now = viper::appearance::Outfit::of(g, &me)?;
+                let items = now.items(g);
+                let mut changed = 0usize;
+                for it in items {
+                    let next = viper::appearance::Item { hash: it.hash, variant: (it.variant + 1) % 8 };
+                    if now.set_variant(g, next).is_ok() {
+                        changed += 1;
+                    }
+                }
+                if changed > 0 {
+                    let _ = now.apply(g, &me, |_, _| Ok(()));
+                    g.notify("Color / variante de ropa actualizado.")
+                } else {
+                    now.release(g);
+                    g.notify("Estas prendas no tienen otra variante.")
+                }
+            }
+            Event::Selected { page: MP_WARDROBE, row: 7 } => {
+                let me = g.player()?;
+                let my_pos = me.position()?;
+                let nearest = g.peds_near(my_pos, 25.0).into_iter().find(|p| p.handle().ok() != me.handle().ok());
+                if let Some(npc) = nearest {
+                    match viper::appearance::Outfit::of(g, &npc) {
+                        Ok(o) => {
+                            let _ = o.apply(g, &me, |_, _| Ok(()));
+                            g.notify("Ropa copiada del NPC más cercano!")
+                        }
+                        Err(_) => g.notify("No se pudo leer la ropa de ese NPC."),
+                    }
+                } else {
+                    g.notify("No hay ningún NPC cerca (acercate a uno a menos de 25 m).")
+                }
+            }
+            Event::Selected { page: MP_WARDROBE, row: 8 } => {
+                let me = g.player()?;
+                let my_pos = me.position()?;
+                let nearest = g.peds_near(my_pos, 25.0).into_iter().find(|p| p.handle().ok() != me.handle().ok());
+                if let Some(npc) = nearest {
+                    let model = npc.model()?;
+                    g.set_player_model(model)?;
+                    g.notify("Personaje cambiado al modelo del NPC cercano!")
+                } else {
+                    g.notify("No hay ningún NPC cerca (acercate a uno a menos de 25 m).")
+                }
+            }
+            Event::Selected { page: MP_WARDROBE, row: 9 } => {
+                let _ = g.restore_player_model();
+                if let Some(orig) = self.lobby_before {
+                    let me = g.player()?;
+                    let _ = orig.apply(g, &me, |_, _| Ok(()));
+                }
+                g.notify("Personaje y ropa original restaurados.")
+            }
+            Event::Selected { page: MP_WARDROBE_CAT, row } => {
+                if let Some((hash, name)) = self.wardrobe_items.get(row).cloned() {
                     let me = g.player()?;
                     let now = viper::appearance::Outfit::of(g, &me)?;
-                    let _ = now.remove(g, item.hash);
-                    let _ = now.apply(g, &me, |_, _| Ok(()));
-                    g.notify("Prenda actualizada y sincronizada.")?;
+                    let ok = now.add(g, viper::appearance::Item { hash, variant: 0 }).is_ok();
+                    if ok {
+                        let _ = now.apply(g, &me, |_, _| Ok(()));
+                        now.release(g);
+                        let mut msg = String::from("Prenda aplicada: ");
+                        msg.push_str(&name);
+                        g.notify(&msg)
+                    } else {
+                        now.release(g);
+                        g.notify("Esta prenda no es compatible con tu personaje actual.")
+                    }
+                } else {
+                    Ok(())
                 }
-                Ok(())
             }
             Event::Selected { page: MP_MAIN, row: ROW_SPAWN } => {
                 menu.close();
@@ -750,6 +909,21 @@ impl viper::MenuHandler for MpMenu {
                 if let Ok(page) = sb.open(g) {
                     menu.push(page);
                 }
+                Ok(())
+            }
+            Event::Selected { page: MP_MAIN, row: 11 } => {
+                let me = g.player()?;
+                let pos = me.position()?;
+                let heading = me.heading().unwrap_or(0.0);
+                let mut st = self.st.borrow_mut();
+                st.saved_spawn = Some((pos, heading));
+                let mut msg = String::new();
+                let _ = write!(msg, "Spawn MP fijado: X={:.1}, Y={:.1}, Z={:.1} (H={:.0})", pos.x, pos.y, pos.z, heading);
+                push_chat(&mut st, g.now_ms(), "Spawn", &msg);
+                g.notify(&msg)
+            }
+            Event::Selected { page: MP_MAIN, row: 12 } => {
+                menu.push(self.wardrobe_page());
                 Ok(())
             }
             Event::Selected { page: EMOTE_PAGE, .. } => {
